@@ -84,7 +84,7 @@ for(const [id,label] of Object.entries({back:'Back to chats',verify:'Verify keys
  if(['logout','lock','inviteBtn','verify'].includes(id))node('span',label,b)
 }
 $('privacy').prepend(icon('lock'))
-$('attach').onclick=()=>$('file').click()
+$('attach').onclick=()=>{$('file').accept='';$('file').click()}
 let listVersion=0,counts=new Map()
 const compact=n=>n>99?'99+':String(n)
 function atBottom(){
@@ -92,12 +92,12 @@ function atBottom(){
  return feed.scrollHeight-feed.scrollTop-feed.clientHeight<24
 }
 function visibleChat(){
- return current&&!document.hidden&&document.hasFocus()&&!$('dialog').open&&!$('pairing').open&&!document.body.hidden
+ return current&&!document.hidden&&document.hasFocus()&&!$('dialog').open&&!$('pairing').open&&!$('appearance').open&&!document.body.hidden
 }
 function updateIndicators(){
  let total=0
  for(const n of counts.values())total+=n
- document.title=(total?'('+total+') ':'')+'Cove · Private chat'
+ document.title=(total?'('+total+') ':'')+brand+' · Private chat'
  const here=counts.get(current?.name)||0
  const other=total-here
  $('backCount').hidden=!other
@@ -233,6 +233,32 @@ function takeScan(){
  const [code,at]=(window.sessionStorage?.getItem('pair')||'').split(':')
  window.sessionStorage?.removeItem('pair')
  return Date.now()-Number(at)<300000?code:''
+}
+let picked,mode,brand='Cove'
+function appearance(theme,name){
+ document.documentElement.dataset.theme=theme
+ brand=name.trim()||'Cove'
+ document.title=brand+' · Private chat'
+ $('appName').value=brand
+ $('theme').value=theme
+ $('wordmark').textContent=$('gateName').textContent=brand
+}
+try{appearance(localStorage.getItem('look')||'lagoon',localStorage.getItem('brand')||'Cove')}catch{}
+$('cancelLook').onclick=()=>$('appearance').close()
+let savedTheme
+$('looks').onclick=()=>{
+ savedTheme=document.documentElement.dataset.theme||'lagoon'
+ $('theme').value=savedTheme
+ $('appName').value=brand
+ $('appearance').showModal()
+}
+$('theme').onchange=()=>document.documentElement.dataset.theme=$('theme').value
+$('appearance').onclose=()=>document.documentElement.dataset.theme=savedTheme
+$('saveLook').onclick=()=>{
+ savedTheme=$('theme').value
+ appearance(savedTheme,$('appName').value)
+ updateIndicators()
+ try{localStorage.setItem('look',$('theme').value);localStorage.setItem('brand',brand)}catch{notify('Appearance saved for this tab only.')}
 }
 const status=await api('status').catch(()=>{node('p','Connection unavailable.',document.querySelector('.panel'));button(document.querySelector('.panel'),'Retry',()=>location.reload());return null})
 $('logout').onclick=async()=>{await api('logout');location.replace('/')}
@@ -394,7 +420,7 @@ function closeChat(){
  for(const el of $('feed').children)URL.revokeObjectURL(el.url||'')
  $('feed').replaceChildren()
  $('msg').value=''
- $('file').value='';$('selected').hidden=true
+ picked=null;$('file').value='';$('selected').hidden=true
  $('home').className=''
  $('empty').hidden=false
  $('thread').hidden=true
@@ -502,17 +528,111 @@ async function refresh(chat){
  if(current===chat){updateIndicators();await markSeen()}
  }finally{chat.busy=false}
 }
-$('emoji').onclick=()=>$('tray').hidden=!$('tray').hidden
-for(const emoji of ['😀','😂','❤️','🥹','🔥','👍','🎉','😍','🙌','✨'])button($('tray'),emoji,()=>{$('msg').value+=emoji;$('msg').focus()})
+const groups={
+ Faces:'😀 😃 😄 😁 😆 😅 😂 🤣 🥲 😊 😇 🙂 🙃 😉 😌 😍 🥰 😘 😗 😚 😙 😋 😛 😝 😜 🤪 🤨 🧐 🤓 😎 🥸 🤩 🥳 😏 😒 😞 😔 😟 😕 🙁 😣 😖 😫 😩 🥺 🥹 😢 😭 😤 😠 😡 🤬 🤯 😳 🥵 🥶 😱 😨 😰 😥 😓 🤗 🤔 🫣 🤭 🫢 🫡 🤫 🫠 🤥 😶 😐 😑 😬 🙄 😯 😦 😧 😮 😲 🥱 😴 🤤 😪 😵 🤐 🥴 🤢 🤮 🤧 😷 🤒 🤕 🤑 🤠 😈 👿 👻 💀 🤡 👽 🤖 😺 😸 😹 😻 😼 😽 🙀 😿 😾',
+ Love:'❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 🩷 🩵 🩶 💔 ❤️‍🔥 ❤️‍🩹 💕 💞 💓 💗 💖 💘 💝 💟 ❣️ 💌 💋 💐 🌹 🌷 🌺 🌸 🫶 🥰 😍 😘 💍 🧸 💑 🫂',
+ Hands:'👋 🤚 🖐️ ✋ 🖖 🫡 👌 🤌 🤏 ✌️ 🤞 🫰 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 ✍️ 💅 💪 🫵 👀 👁️ 👄 🧠 🦾 👂 🦶 🤳 🤷 🤦 🙋 🙇 💁 💃 🕺 🏃',
+ Nature:'🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🙈 🙉 🙊 🐥 🐧 🦆 🦉 🦋 🐝 🐞 🐢 🐍 🐬 🐳 🦈 🐙 🐘 🦄 🐾 🌵 🌲 🌴 🌱 🌿 🍀 🍁 🍂 🌻 🌼 🪻 🌎 🌙 🌟 ⭐ ✨ ⚡ 🔥 🌈 ☀️ 🌤️ 🌧️ ❄️ 🌊',
+ Food:'🍏 🍎 🍐 🍊 🍋 🍌 🍉 🍇 🍓 🍒 🍑 🥭 🍍 🥥 🥝 🍅 🥑 🌽 🥕 🥐 🍞 🧀 🍳 🥞 🍔 🍟 🍕 🌭 🥪 🌮 🥗 🍛 🍜 🍝 🍣 🥟 🍤 🍩 🍪 🎂 🍰 🧁 🍫 🍿 🍦 🍧 ☕ 🍵 🧋 🥤 🍹 🥂 🍻',
+ Fun:'🎉 🎊 🎈 🎁 🎀 🎆 🎇 🪩 🎵 🎶 🎧 🎤 🎸 🎹 🎥 🎬 🎨 🎮 🎲 🧩 🏆 🥇 ⚽ 🏀 🏏 🎾 🏸 🏓 🚗 🏍️ 🚲 ✈️ 🚀 🚂 🛶 🏖️ 🌅 🌃 📱 💻 📷 📚 💡 ⏰ 💸 💎 💯 ✅ ❌ ⚠️ ❓ ❗ 💥 💫 💬 💤 👑 🥳 🪄 🇮🇳'
+}
+const reactions=['HELLO','LOL','LOVE','WOW','YES!','NOPE','BRB','THANKS','YAY!','OOPS','BYE','MOOD']
+
+// Encode two-color frames with fixed three-bit GIF codes, clearing every two pixels.
+function reaction(label,index){
+ const w=144,h=92,canvas=document.createElement('canvas')
+ canvas.width=w;canvas.height=h
+ const ctx=canvas.getContext('2d',{willReadFrequently:true})
+ const bg=[[71,51,158],[254,192,58],[192,41,90],[16,102,97]][index%4]
+ const fg=index%4===1?[55,30,65]:[255,251,239]
+ const bytes=[...new TextEncoder().encode('GIF89a'),w,0,h,0,128,0,0,...bg,...fg,33,255,11,...new TextEncoder().encode('NETSCAPE2.0'),3,1,0,0,0]
+ for(let frame=0;frame<10;frame++){
+  const a=frame*Math.PI/5
+  ctx.clearRect(0,0,w,h)
+  ctx.save()
+  ctx.translate(72,47+6*Math.sin(a))
+  ctx.rotate(.08*Math.cos(a))
+  ctx.font='900 32px system-ui'
+  ctx.textAlign='center'
+  ctx.fillText(label,0,10,124)
+  ctx.restore()
+  for(let i=0;i<6;i++){
+   const x=15+i%3*56,y=(i<3?14:78)+4*Math.cos(a+i),r=4+2*Math.sin(a+i)
+   ctx.fillRect(x-r,y-1,r*2,2);ctx.fillRect(x-1,y-r,2,r*2)
+  }
+  const data=ctx.getImageData(0,0,w,h).data
+  bytes.push(33,249,4,0,10,0,0,0,44,0,0,0,0,w,0,h,0,0,2)
+  let bits=0,n=0
+  const block=[]
+  function write(value,length){
+   bits|=value<<n;n+=length
+   while(n>=8){block.push(bits&255);bits>>>=8;n-=8}
+  }
+  for(let k=3;k<data.length;k+=8)write(4|(data[k]>127?8:0)|(data[k+4]>127?64:0),9)
+  write(5,3)
+  if(n)block.push(bits)
+  for(let k=0;k<block.length;k+=255)bytes.push(Math.min(255,block.length-k),...block.slice(k,k+255))
+  bytes.push(0)
+ }
+ bytes.push(59)
+ return new File([new Uint8Array(bytes)],label.toLowerCase()+'.gif',{type:'image/gif'})
+}
+const gifs=[]
+function picker(kind){
+ const tray=$('tray')
+ if(!tray.hidden&&mode===kind){tray.hidden=true;return}
+ mode=kind
+ tray.hidden=false
+ tray.replaceChildren()
+ const tabs=node('div','',tray),grid=node('div','',tray)
+ tabs.className='tabs'
+ grid.className=kind==='gif'?'gifs':'emotes'
+ if(kind==='gif'){
+  button(tabs,'Choose a GIF',()=>{$('file').accept='image/gif';$('file').click()})
+  reactions.forEach((label,i)=>{
+   if(!gifs[i]){
+    const file=reaction(label,i)
+    gifs[i]={file,url:URL.createObjectURL(file)}
+   }
+   const b=button(grid,'',()=>{
+    $('file').value=''
+    picked=gifs[i].file
+    $('selected').textContent='×  '+picked.name
+    $('selected').hidden=false
+    tray.hidden=true
+   })
+   const img=node('img','',b)
+   img.alt=label;img.src=gifs[i].url
+  })
+ }else{
+  for(const [name,items] of Object.entries(groups)){
+   const tab=button(tabs,name,()=>{
+    for(const b of tabs.children)b.setAttribute('aria-pressed',String(b===tab))
+    grid.replaceChildren()
+    grid.scrollTop=0
+    for(const symbol of items.split(' '))button(grid,symbol,()=>{
+     const input=$('msg')
+     if(input.value.length+symbol.length<=input.maxLength)input.setRangeText(symbol,input.selectionStart,input.selectionEnd,'end')
+    })
+   })
+  }
+  tabs.firstElementChild.click()
+ }
+ button(tabs,'Close',()=>tray.hidden=true)
+}
+$('emoji').onclick=()=>picker('emoji')
+$('gif').onclick=()=>picker('gif')
 $('file').onchange=()=>{
+ picked=null
+ $('tray').hidden=true
  const file=$('file').files[0]
  $('selected').hidden=!file
  $('selected').textContent=file?'×  '+file.name:''
 }
-$('selected').onclick=()=>{$('file').value='';$('file').onchange()}
+$('selected').onclick=()=>{picked=null;$('file').value='';$('file').onchange()}
 $('compose').onsubmit=e=>{
  e.preventDefault()
- const chat=current,text=$('msg').value.trim(),file=$('file').files[0]
+ const chat=current,text=$('msg').value.trim(),file=picked||$('file').files[0]
  if(!chat||(!text&&!file))return
  if(file?.size>max){$('selected').click();return notify('Choose a file up to 16 MiB')}
  if(chat.pending>=8)return notify('Wait for the current messages to send.')
@@ -528,6 +648,7 @@ $('compose').onsubmit=e=>{
   const a=node('a',file.name,el)
   a.download=file.name
   a.href=el.url=URL.createObjectURL(file)
+  if(file.type==='image/gif'){const img=node('img','',el);img.src=el.url;img.alt=file.name}
  }
  const state=node('time','',el)
  function enqueue(){
