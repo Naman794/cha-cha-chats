@@ -15,7 +15,7 @@ const {users,sessions,pairs}=db
 const hash=x=>createHmac('sha256',SECRET).update(x).digest('hex')
 const rand=()=>randomBytes(32).toString('hex')
 function check(v,msg='Access denied'){if(!v)throw Error(msg,{cause:403})}
-const assets={'/':'index.html','/app.js':'app.js','/crypto.js':'crypto.js','/style.css':'style.css'}
+const assets={'/qr.js':'qr.js','/':'index.html','/app.js':'app.js','/crypto.js':'crypto.js','/style.css':'style.css'}
 const busy=new Set()
 export const server=createServer(async(req,res)=>{
  const url=new URL(req.url,origin), path=url.pathname

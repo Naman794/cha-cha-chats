@@ -107,3 +107,11 @@ time button{color:#973c2e}
 #jump{position:absolute;bottom:calc(92px + env(safe-area-inset-bottom));right:5%;background:var(--green);color:white;border-radius:24px;font-size:13px;box-shadow:0 3px 12px #0002}
 #home:not([hidden])~#notice{top:max(12px,env(safe-area-inset-top));bottom:auto;pointer-events:none}
 #pairCode{display:block;overflow-wrap:anywhere;user-select:all;font-size:18px} #linkLabel small{display:block;letter-spacing:normal;margin:8px 0} #linkDevice{color:#125950;align-self:flex-start}
+#pairing{text-align:center;max-height:90dvh;overflow:auto}
+#pairing h2{margin:0}
+#pairing p{margin:12px 0;line-height:1.4}
+#pairQR{display:block;width:min(240px,100%);margin:auto;image-rendering:pixelated}
+#pairHint,#scanHint{color:#10584d;font-weight:600}
+#pairing small{display:block;letter-spacing:normal;text-transform:none;color:#516462;font-size:13px;line-height:1.45}
+#pairing form{display:flex;gap:10px;margin-top:18px}
+#pairing button{flex:1;margin:0;width:auto}

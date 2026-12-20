@@ -188,12 +188,52 @@ $('linkDevice').onclick=async()=>{
  if(!peers.length)return notify('Accept a chat first.')
  const {code,id,box}=await pack(keys,peers)
  await api('link',{id,box})
+ const canvas=$('pairQR')
+ canvas.hidden=true
+ $('pairCode').hidden=true
  $('pairCode').textContent=code.match(/.{4}/g).join('-')
+ $('copyPair').textContent='Copy code'
+ $('copyPair').onclick=async()=>{
+  try{
+   await navigator.clipboard.writeText($('pairCode').textContent)
+   $('copyPair').textContent='Copied'
+  }catch{$('pairCode').hidden=false}
+ }
+ try{
+  const {matrix}=await import('./qr.js')
+  const cells=matrix(location.origin+'/#link='+code)
+  const scale=8
+  canvas.width=canvas.height=(cells.length+8)*scale
+  const ctx=canvas.getContext('2d')
+  ctx.fillStyle='#fff'
+  ctx.fillRect(0,0,canvas.width,canvas.height)
+  ctx.fillStyle='#000'
+  cells.forEach((row,y)=>row.forEach((dark,x)=>{
+   if(dark)ctx.fillRect((x+4)*scale,(y+4)*scale,scale,scale)
+  }))
+  canvas.hidden=false
+ }catch{$('pairCode').hidden=false}
  $('pairing').showModal()
  clearTimeout(pairTimer)
  pairTimer=setTimeout(()=>$('pairing').close(),300000)
 }
-$('pairing').onclose=()=>$('pairCode').textContent=''
+$('pairing').onclose=()=>{
+ clearTimeout(pairTimer)
+ $('pairQR').width=0
+ $('pairCode').textContent=''
+ $('copyPair').onclick=null
+}
+// Retain the fragment only across the same tab's Google redirect.
+const scanned=window.location?.hash.match(/^#link=([a-f0-9]{32})$/)
+if(scanned){
+ history.replaceState(null,'','/')
+ sessionStorage.setItem('pair',scanned[1]+':'+Date.now())
+}
+function takeScan(){
+ const [code,at]=(window.sessionStorage?.getItem('pair')||'').split(':')
+ window.sessionStorage?.removeItem('pair')
+ return Date.now()-Number(at)<300000?code:''
+}
 const status=await api('status').catch(()=>{node('p','Connection unavailable.',document.querySelector('.panel'));button(document.querySelector('.panel'),'Retry',()=>location.reload());return null})
 $('logout').onclick=async()=>{await api('logout');location.replace('/')}
 if(status?.login)$('welcome').hidden=false
@@ -203,6 +243,7 @@ else if(status){
  $('profile').hidden=!status.setup
  $('handle').required=status.setup
  keys=await store(status.u)
+ const scan=takeScan()
  if(!keys&&status.setup){
  keys=await generate()
  await store(status.u,keys)
@@ -230,6 +271,11 @@ else if(status){
    await start()
   }catch(e){
    pin.value=''
+   if(scan&&!e.message.startsWith('Incorrect PIN')){
+    $('scanHint').hidden=true
+    $('deviceCode').value=''
+    $('linkLabel').hidden=false
+   }
    pin.setAttribute('aria-invalid','true')
    $('pinError').textContent=e.message.startsWith('Incorrect PIN')?'Incorrect passcode. Try again.':e.message
    if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -251,9 +297,15 @@ else if(status){
  if(!keys||keys.linked||status.locked||status.setup){
   form.hidden=false
   if(!keys||keys.linked){
+   if(scan){
+    $('deviceCode').value=scan
+    $('scanHint').hidden=false
+    pin.focus()
+   }else{
    $('linkLabel').hidden=false
    if(keys)$('linkLabel').querySelector('small').textContent='Leave blank unless adding new chats.'
    else $('deviceCode').focus()
+   }
   }
   else if(!status.setup)pin.focus()
  }else await start()

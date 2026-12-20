@@ -8,7 +8,7 @@
 <a class="primary" href="/login"><b>G</b> Continue with Google</a><p class="fine">Only your username and picture are visible to others.</p></div>
 <form hidden id="auth"><h1 id="title"></h1>
 <div id="profile"><label>Username<input id="handle" pattern="[a-z0-9_]{3,24}" placeholder="your_name" maxlength="24"></label><label>Profile picture · optional<input type="file" accept="image/*" id="photo"></label><p class="fine">Use a permanent browser profile. Clearing site data permanently removes your chat key.</p></div>
-<label hidden id="linkLabel">Device code<input autocomplete="off" id="deviceCode" placeholder="Paste code from Link device"><small>On your original browser, choose Link device. Enter the code here before your PIN.</small></label>
+<p hidden id="scanHint" role="status">Device code scanned. Enter your PIN to link this browser.</p><label hidden id="linkLabel">Device code<input autocomplete="off" id="deviceCode" placeholder="Paste code from Link device"><small>On your original browser, choose Link device. Enter the code here before your PIN.</small></label>
 <label>4-digit passcode<input required type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" id="pin" autocomplete="off"></label>
 <div id="pinError" role="alert"></div><button type="button" id="logout">Sign out</button></form>
 </div></section></main>
@@ -20,6 +20,12 @@
 <div class="fine" id="privacy">End-to-end encrypted · Auto-delete after 3 days</div>
 <div id="feed"></div>
 <button hidden id="selected" title="Remove attachment"></button><form id="compose"><input hidden type="file" id="file"><button type="button" id="attach"></button><button type="button" id="emoji">☺</button><input id="msg" aria-label="Message" placeholder="Message" maxlength="5000" autocomplete="off"><button class="primary" id="send">Send</button></form><div hidden id="tray"></div></div></section></main>
-<dialog id="pairing"><h2>Link existing chats</h2><p>Sign in with the same Google account on your other browser. Enter this one-time code there within five minutes, then enter your PIN.</p><code id="pairCode"></code><p>Keep this private. The linked browser can read and send messages in your current chats. Link again for new chats.</p><form method="dialog"><button>Close</button></form></dialog>
+<dialog id="pairing" aria-labelledby="pairTitle"><h2 id="pairTitle">Link a device</h2>
+<p>Scan with your phone camera, then sign in with the same Google account and enter your PIN.</p>
+<canvas id="pairQR" aria-label="Private device linking QR code"></canvas>
+<p id="pairHint">One use · Expires in 5 minutes</p>
+<small>Only scan on your own device. It will be able to read and send messages in your existing chats.</small>
+<code id="pairCode" hidden></code>
+<form method="dialog"><button type="button" id="copyPair">Copy code</button><button class="primary">Close</button></form></dialog>
 <dialog id="dialog"><h2>Verify this chat</h2><p>Compare all groups with your friend over another trusted channel before sharing sensitive information.</p><code id="code"></code><form method="dialog"><button>Close</button></form></dialog>
 <div hidden role="alert" id="notice"></div><script type="module" src="/app.js"></script></body></html>
