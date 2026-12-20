@@ -5,21 +5,49 @@ export const chunkSize=8*1024*1024
 export async function connect(uri,testing=false){
  if(!uri)throw Error('Set MONGODB_URI in the Render service environment')
  const {MongoClient}=await import('mongodb')
- let client
+ let client,stage='URI'
  try{
+  uri=uri.trim()
+  if(!/^mongodb(\+srv)?:\/\//.test(uri)||/[<>\s]/.test(uri))
+   throw Error('Invalid URI')
   client=new MongoClient(uri,{maxPoolSize:8,promoteBuffers:true,serverSelectionTimeoutMS:20000,tls:true})
+  stage='connection'
   await client.connect()
+  stage='database selection'
   const db=client.db(new URL(uri).pathname.slice(1)||'cha-cha-chats')
   const prefix=testing?'test_'+randomUUID()+'_':'cove_'
+  stage='index setup'
   const tables=await collections(name=>db.collection(prefix+name))
   return {...tables,close:async()=>{
    try{if(testing)for(const c of Object.values(tables))await c.drop()}
    finally{await client.close()}
   }}
  }catch(e){
-  await client?.close()
-  throw Error('Atlas setup failed. Check MONGODB_URI, database permissions and IP access list. Code '+(Number(e.code)||'connection'))
+  await client?.close().catch(()=>{})
+  throw Error('Atlas '+stage+' failed ['+diagnosis(e,stage)+']')
  }
+}
+// Never log the raw driver message, URI, stack of the original error or server addresses.
+export function diagnosis(error,stage){
+ const seen=new Set(),queue=[error]
+ while(queue.length&&seen.size<32){
+  const e=queue.shift()
+  if(!e||seen.has(e))continue
+  seen.add(e)
+  const detail=[e.name,e.code,e.message].join(' ')
+  if(e.code===18||/authentication failed|bad auth|auth failed/i.test(detail))return 'AUTH: check database user, encoded password and authSource'
+  if(e.code===13||/not authorized/i.test(detail))return 'PERMISSIONS: grant readWrite on the selected database'
+  if(/ENOTFOUND|ENODATA|EAI_AGAIN|querySrv|queryTxt/i.test(detail))return 'DNS: verify Atlas hostname and cluster status'
+  if(/TLS|SSL|CERT_|certificate/i.test(detail))return 'TLS: check certificate and secure connection'
+  if(/MongoParseError|ERR_INVALID_URL|URIError|MongoInvalidArgumentError/i.test(detail))return 'URI: copy the driver URI and encode credentials'
+  if(e.code===85||e.code===86)return 'INDEX: conflicting index definition'
+  queue.push(e.cause,e.originalError)
+  if(e.reason?.servers instanceof Map)for(const server of e.reason.servers.values())queue.push(server.error)
+ }
+ if(stage==='URI')return 'URI: remove quotes, spaces and placeholders'
+ if(Number.isSafeInteger(error.code))return 'MongoDB code '+error.code
+ if(stage==='connection')return 'NETWORK: check cluster availability and Render outbound access'
+ return 'CONFIG: verify database name and index privileges'
 }
 export async function collections(get){
  const users=get('users'),sessions=get('sessions'),pairs=get('pairs'),messages=get('messages'),parts=get('parts')

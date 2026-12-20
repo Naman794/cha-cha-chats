@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {lifetime} from './database.js'
+import {lifetime,diagnosis} from './database.js'
 import {generate,publicKey,channel} from './crypto.js'
 const origin='http://localhost:3100'
 Object.assign(process.env,{NODE_ENV:'test',ORIGIN:origin,SECRET:'test',GOOGLE_CLIENT_ID:'test',GOOGLE_CLIENT_SECRET:'test'})
@@ -71,4 +71,18 @@ test('two clients, access controls and retention',async t=>{
  await a.post('lock')
  assert.ok((await (await a.post('list')).json()).locked)
  assert.equal((await a.post('pin',{pin:'0000'})).status,403)
+})
+
+test('Atlas diagnostics classify nested failures without leaking credentials',()=>{
+ const secret='mongodb+srv://user:private-value@example.invalid/'
+ for(const [error,label] of [
+  [{code:'ENOTFOUND'},'DNS'],[{name:'MongoParseError'},'URI'],
+  [{code:18},'AUTH'],[{code:13},'PERMISSIONS'],[{code:'CERT_HAS_EXPIRED'},'TLS'],
+  [{code:8000,message:'bad auth : authentication failed'},'AUTH']
+ ]){
+  const nested={reason:{servers:new Map([['host',{error:{message:secret,...error}}]])}}
+  const result=diagnosis(nested,'connection')
+  assert.ok(result.startsWith(label+':'))
+  assert.ok(!result.includes('private-value'))
+ }
 })
