@@ -98,7 +98,7 @@ test('Atlas SRV and standard replica set URIs preserve database selection',()=>{
 
 test('Render password file overrides stale URI and encodes reserved characters',()=>{
  const url=new URL(atlasUri('bad',path=>{
-  assert.equal(path,'/etc/secrets/mongo-password')
+  if(path!=='/etc/secrets/mongo-password')throw Object.assign(Error(),{code:'ENOENT'})
   return 'example@:/?#%+!\r\n'
  }))
  assert.equal(decodeURIComponent(url.password),'example@:/?#%+!')
@@ -106,5 +106,22 @@ test('Render password file overrides stale URI and encodes reserved characters',
  assert.equal(url.searchParams.get('authSource'),'admin')
  const missing=()=>{throw Object.assign(Error(),{code:'ENOENT'})}
  assert.equal(atlasUri('MONGODB_URI="mongodb://example.invalid/"',missing),'mongodb://example.invalid/')
- assert.throws(()=>atlasUri('bad',()=>''),/mongo-password/)
+ assert.throws(()=>atlasUri('bad',()=>''),/Atlas secret file/)
+})
+
+test('Atlas export, quoted URI, copied filenames and isolated credentials',()=>{
+ const fake='mongodb+srv://demo:example@cluster.invalid/?retryWrites=true&w=majority'
+ const text=['# Atlas export','MONGODB_USERNAME="demo"','MONGODB_PASSWORD="example"','MONGODB_URI="'+fake+'"','COVE_TEST_ONLY=ignored'].join('\r\n')
+ const reader=(name,value)=>path=>{
+  if(path==='/etc/secrets/'+name)return value
+  throw Object.assign(Error(),{code:'ENOENT'})
+ }
+ for(const name of ['atlas-credentials.env','atlas-credentials (1)(1).env','atlas-credentials (1).env','mongo-password']){
+  assert.equal(atlasUri('stale',reader(name,text)),fake)
+ }
+ assert.equal(process.env.COVE_TEST_ONLY,undefined)
+ const pair='MONGODB_USERNAME="demo"\nMONGODB_PASSWORD="a@b#c"'
+ assert.equal(new URL(atlasUri(null,reader('atlas-credentials.env',pair))).password,'a%40b%23c')
+ assert.equal(new URL(atlasUri(null,reader('none',''),{MONGODB_USERNAME:'demo',MONGODB_PASSWORD:'example'})).username,'demo')
+ assert.throws(()=>atlasUri('stale',reader('atlas-credentials.env','OTHER=private')),/Atlas secret file needs/)
 })

@@ -1,3 +1,4 @@
+import {parseEnv} from 'node:util'
 import {readFileSync} from 'node:fs'
 import {randomUUID} from 'node:crypto'
 export const lifetime=72*3600000
@@ -10,24 +11,47 @@ export function databaseName(uri){
  return slash<0?'cha-cha-chats':decodeURIComponent(authorityAndPath.slice(slash+1))||'cha-cha-chats'
 }
 
-// A mounted password takes priority over any stale URI in the Render dashboard.
-export function atlasUri(fallback,read=readFileSync){
- let password
- try{password=read('/etc/secrets/mongo-password','utf8').replace(/\r?\n$/,'')}
+function readSecret(name,read){
+ try{return read('/etc/secrets/'+name,'utf8')}
  catch(e){
-  if(e.code!=='ENOENT')throw Error('Cannot read Render secret file mongo-password')
-  return fallback?.trim().replace(/^MONGODB_URI\s*=\s*/,'').replace(/^(['"])(.*)\1$/,'$2')
+  if(e.code!=='ENOENT')throw Error('Cannot read Render secret file '+name)
  }
- if(!password||/[\r\n]/.test(password)||/^mongodb(\+srv)?:\/\//.test(password))
-  throw Error('mongo-password must contain only the database password on one line')
+}
+
+function fromPassword(user,password){
+ if(!user||!password||/[\r\n]/.test(password)||/^mongodb(\+srv)?:\/\//.test(password))
+  throw Error('Check mongo-password or Atlas username and password')
  const host='chachats.dpp0jj8.mongodb.net'
- const user='n26617837_db_user'
- return 'mongodb+srv://'+user+':'+encodeURIComponent(password)+'@'+host+'/cha-cha-chats?authSource=admin'
+ return 'mongodb+srv://'+encodeURIComponent(user)+':'+encodeURIComponent(password)+'@'+host+'/cha-cha-chats?authSource=admin'
+}
+
+function fromExport(text){
+ let env
+ try{env=parseEnv(text.replace(/^\uFEFF/,''))}
+ catch{throw Error('Invalid Atlas secret file format')}
+ if(env.MONGODB_URI?.trim())return env.MONGODB_URI.trim()
+ if(env.MONGODB_USERNAME&&env.MONGODB_PASSWORD)return fromPassword(env.MONGODB_USERNAME,env.MONGODB_PASSWORD)
+ throw Error('Atlas secret file needs MONGODB_URI or MONGODB_USERNAME and MONGODB_PASSWORD')
+}
+
+export function atlasUri(fallback,read=readFileSync,env=process.env){
+ // Read only known Atlas filenames. Do not inject the export into process.env.
+ for(const name of ['atlas-credentials.env','atlas-credentials (1)(1).env','atlas-credentials (1).env']){
+  const text=readSecret(name,read)
+  if(text!==undefined)return fromExport(text)
+ }
+ const password=readSecret('mongo-password',read)
+ if(password!==undefined){
+  if(/^\s*MONGODB_(URI|USERNAME|PASSWORD)\s*=/m.test(password))return fromExport(password)
+  return fromPassword('n26617837_db_user',password.replace(/\r?\n$/,''))
+ }
+ if(fallback?.trim())return fallback.trim().replace(/^MONGODB_URI\s*=\s*/,'').replace(/^(['"])(.*)\1$/,'$2')
+ if(env.MONGODB_PASSWORD)return fromPassword(env.MONGODB_USERNAME||'n26617837_db_user',env.MONGODB_PASSWORD)
 }
 
 export async function connect(uri,testing=false){
  if(!testing)uri=atlasUri(uri)
- if(!uri)throw Error('Add the mongo-password Render secret file or set MONGODB_URI')
+ if(!uri)throw Error('Add atlas-credentials.env under Render Secret Files or set MONGODB_URI')
  const {MongoClient}=await import('mongodb')
  let client,stage='URI'
  try{
