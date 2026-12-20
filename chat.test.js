@@ -1,13 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {DatabaseSync} from 'node:sqlite'
+import {postgresSQL} from './database.js'
 import {generate,publicKey,channel} from './crypto.js'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 const dir=mkdtempSync(tmpdir()+'/cove-')
 const origin='http://localhost:3100'
 Object.assign(process.env,{NODE_ENV:'test',ORIGIN:origin,SECRET:'test',GOOGLE_CLIENT_ID:'test',GOOGLE_CLIENT_SECRET:'test',DATA:dir+'/test.db'})
-const {server}=await import('./server.js')
+test('Postgres bind parameters',()=>{
+ assert.equal(postgresSQL('select a=? from msgs where k=? and t>?'),'select a=$1 from msgs where k=$2 and t>$3')
+})
+const {server,run,one,close,clean}=await import('./server.js')
 test('two clients, access controls and retention',async t=>{
  const base=origin
  const original=fetch
@@ -21,8 +24,7 @@ test('two clients, access controls and retention',async t=>{
  }
  return server.listeners('request')[0](req,res)
  }
- const db=new DatabaseSync(process.env.DATA)
- t.after(()=>{global.fetch=original;server.close();db.close();rmSync(dir,{recursive:true})})
+ t.after(async()=>{global.fetch=original;server.close();await close();rmSync(dir,{recursive:true})})
  async function join(name){
  const keys=await generate()
  const login=await request(base+'/login',{redirect:'manual'})
@@ -54,8 +56,10 @@ test('two clients, access controls and retention',async t=>{
  assert.equal(new TextDecoder().decode(await y.open(buf,row.mine)),'hello')
  new Uint8Array(buf)[12]^=1
  await assert.rejects(y.open(buf,false))
- db.exec('update msgs set t=1')
+ await run('update msgs set t=1 where id=?',row.id)
  assert.equal((await b.post('get',query)).status,403)
+ await clean()
+ assert.equal(await one('select id from msgs where id=?',row.id),undefined)
  await a.post('lock')
  assert.ok((await (await a.post('list')).json()).locked)
  assert.equal((await a.post('pin',{pin:'0000'})).status,403)

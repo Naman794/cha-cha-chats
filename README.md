@@ -2,17 +2,21 @@
 
 Invite-only browser chat. Read ARCHITECTURE.md before deployment. Treat this version as a private pilot pending independent security review.
 
-## Deploy to Render
+## Existing Render Free web service
 
-1. Push the contents of this directory to a private Git repository with render.yaml at its root. Never commit credentials or database files.
-2. In Google Cloud configure the Google Auth Platform consent screen and create a Web application OAuth client. For testing, add both Google accounts as test users.
-3. In Render, create a Blueprint from the repository. Review the charges for a Starter web service and 10 GB persistent disk. Enter GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET when prompted. The Blueprint generates SECRET. Preserve it across deploys or accounts will become inaccessible. Keep one instance.
-4. Copy the assigned HTTPS service URL. Register that URL followed by /callback as an authorized redirect URI in the Google client, for example https://cove-chat-xyz.onrender.com/callback. For a custom domain also set ORIGIN to its full HTTPS origin without a trailing slash, update the callback and use only that domain. Changing origins strands existing device keys.
-5. Check /health and complete the checks below before inviting others. Monitor disk capacity. Apply edge rate and request size limits before public use. The single-process server buffers uploads in memory and has no global storage quota.
+1. Create a dedicated empty PostgreSQL database at https://console.neon.tech. Choose Connect, enable pooling and copy the connection string. Treat the entire URL as a password.
+2. In Render → service → Environment add DATABASE_URL with the complete URL, without quotes. Remove DATA. Preserve SECRET, GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET. Never publish the values. If configuring a new service manually generate SECRET once with openssl rand -hex 32.
+3. Under Settings use Node, branch main, build command `npm install --omit=dev && npm test`, start command `npm start` and health path `/health`. Save changes and deploy the latest commit. The first startup creates tables. No disk required. Existing SQLite rows are not copied.
+4. Register the exact service HTTPS URL plus /callback in Google Cloud as a Web client redirect URI. For a custom domain set ORIGIN without a trailing slash and register its callback. Changing domains strands browser keys.
+5. Confirm /health returns ok, complete the checks below and verify your account survives a redeploy. Monitor Neon capacity, especially with media. The app buffers uploads in memory. Apply rate and storage limits before public use.
+
+New services can use render.yaml as a Blueprint. Enter DATABASE_URL and both Google credentials when prompted. Render generates SECRET. Keep this value stable across redeployments.
+
+Age is checked at read time. Physical cleanup runs at startup and once a minute while awake. Render Free can sleep, so expired rows may remain until wake-up. Provider backups can retain data longer.
 
 ## Local
 
-Use Node 24. No package installation required. Run npm test. For live sign-in add http://localhost:3000/callback in Google and create an ignored .env with GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and SECRET on separate KEY=value lines. Generate SECRET once with openssl rand -hex 32. Launch with node --env-file=.env server.js and open http://localhost:3000.
+Use Node 24. Run npm install and npm test. Tests default to SQLite and ignore DATABASE_URL. For a PostgreSQL integration test set TEST_DATABASE_URL locally to a dedicated Neon test database using a direct, unpooled connection. Tests use session-local temporary tables. Never configure TEST_DATABASE_URL on Render. For live sign-in add http://localhost:3000/callback in Google and create an ignored .env with GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and SECRET on separate KEY=value lines. Generate SECRET once with openssl rand -hex 32. Launch with node --env-file=.env server.js and open http://localhost:3000.
 
 ## Acceptance checks
 

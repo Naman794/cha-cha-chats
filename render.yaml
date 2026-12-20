@@ -2,17 +2,13 @@ services:
   - type: web
     name: cove-chat
     runtime: node
-    plan: starter
-    buildCommand: node --check server.js
+    plan: free
+    buildCommand: npm install --omit=dev && npm test
     startCommand: npm start
     healthCheckPath: /health
-    disk:
-      name: cove-data
-      mountPath: /var/data
-      sizeGB: 10
     envVars:
-      - key: DATA
-        value: /var/data/cove.db
+      - key: DATABASE_URL
+        sync: false
       - key: SECRET
         generateValue: true
       - key: GOOGLE_CLIENT_ID
