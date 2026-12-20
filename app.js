@@ -1,6 +1,8 @@
 import {generate,publicKey,channel,pack,restore} from './crypto.js'
 const $=id=>document.getElementById(id)
 let timer,keys,current,user,last=Date.now(),touch=last,listing=''
+const deviceId=(()=>{let v=localStorage.getItem('cove-device');if(!/^[a-f0-9]{64}$/.test(v||'')){v=Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');localStorage.setItem('cove-device',v)}return v})()
+const deviceLabel=(navigator.userAgentData?.platform||navigator.platform||'Browser')+' · '+(/Mobile|Android|iPhone/.test(navigator.userAgent)?'Mobile':'Desktop')
 function notify(msg){
  $('notice').textContent=msg
  $('notice').hidden=false
@@ -92,7 +94,7 @@ function atBottom(){
  return feed.scrollHeight-feed.scrollTop-feed.clientHeight<24
 }
 function visibleChat(){
- return current&&!document.hidden&&document.hasFocus()&&!$('dialog').open&&!$('pairing').open&&!$('appearance').open&&!document.body.hidden
+ return current&&!document.hidden&&document.hasFocus()&&!$('dialog').open&&!$('pairing').open&&!$('appearance').open&&!$('deviceManager').open&&!$('blockedManager').open&&!$('contactOptions').open&&!document.body.hidden
 }
 function updateIndicators(){
  let total=0
@@ -169,6 +171,8 @@ async function warm(){
    while(queue.length){
     const name=queue.shift()
     const h=await sync(name)
+    const incoming=h.rows.filter(m=>!m.mine).at(-1)
+    if(incoming&&incoming.id>(h.delivered||0)){await api('delivered',{name,id:incoming.id}).catch(()=>{});h.delivered=incoming.id}
     for(const m of h.rows.slice(-12)){
      if(m.bytes<=32768&&!packets.has(name+':'+m.id))await packet(name,m).catch(()=>{})
     }
@@ -235,6 +239,35 @@ function takeScan(){
  return Date.now()-Number(at)<300000?code:''
 }
 let picked,mode,brand='Cove'
+let installPrompt,registration
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').then(r=>{registration=r;updatePushButton()}).catch(()=>{})
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;$('install').hidden=false})
+$('install').onclick=async()=>{if(installPrompt){await installPrompt.prompt();installPrompt=null;$('install').hidden=true}else notify('In your browser menu choose Add to Home Screen.')}
+if(/iPhone|iPad|iPod/.test(navigator.userAgent)&&!navigator.standalone)$('install').hidden=false
+async function updatePushButton(){
+ if(!registration||!('PushManager' in window)||!('Notification' in window)){$('pushToggle').textContent='Notifications unavailable';return}
+ const sub=await registration.pushManager.getSubscription();$('pushToggle').textContent=sub?'Disable notifications':'Enable notifications'
+}
+$('pushToggle').onclick=async()=>{
+ if(!registration||!('PushManager' in window)||!('Notification' in window))return notify('Install Cove on your home screen if your browser requires it for notifications.')
+ const old=await registration.pushManager.getSubscription()
+ if(old){await api('push-subscribe',{endpoint:null});await old.unsubscribe();await updatePushButton();return}
+ if(await Notification.requestPermission()!=='granted')return notify('Notifications are disabled in browser settings.')
+ const {key}=await api('push-key');const raw=Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/')),x=>x.charCodeAt(0))
+ const sub=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:raw})
+ try{await api('push-subscribe',{endpoint:sub.endpoint})}catch(e){await sub.unsubscribe();throw e}
+ await updatePushButton()
+}
+async function showDevices(){
+ const {devices}=await api('devices'),root=$('deviceRows');root.replaceChildren()
+ for(const d of devices){const row=node('div','',root);row.className='settingRow';node('strong',d.label+(d.current?' (this device)':''),row);node('small','Last active '+new Date(d.last).toLocaleString()+(d.push?' · Notifications on':''),row);if(!d.current)button(row,'Revoke access',async()=>{if(confirm('Revoke this device?')){await api('revoke',{id:d.id});await showDevices()}})}
+}
+$('manageDevices').onclick=async()=>{await showDevices();$('deviceManager').showModal()}
+async function showBlocks(){const {names}=await api('blocked'),root=$('blockedRows');root.replaceChildren();if(!names.length)node('p','No blocked users.',root);for(const name of names){const row=node('div','',root);row.className='settingRow';node('strong','@'+name,row);button(row,'Unblock',async()=>{await api('unblock',{name});await showBlocks()})}}
+$('manageBlocks').onclick=async()=>{await showBlocks();$('blockedManager').showModal()}
+$('contactMenu').onclick=()=>{if(current){$('contactOptionName').textContent='@'+current.name;$('contactOptions').showModal()}}
+for(const [id,action] of [['removeContact','remove'],['blockContact','block']])$(id).onclick=async()=>{const chat=current;if(!chat)return;if(!confirm(action==='block'?'Block this user and remove the conversation?':'Remove this contact and conversation?'))return;await api(action,{name:chat.name});$('contactOptions').close();forgetChat(chat.name);closeChat();await list()}
+function forgetChat(name){histories.delete(name);for(const k of packets.keys())if(k.startsWith(name+':'))packets.delete(k)}
 function appearance(theme,name){
  document.documentElement.dataset.theme=theme
  brand=name.trim()||'Cove'
@@ -243,7 +276,7 @@ function appearance(theme,name){
  $('theme').value=theme
  $('wordmark').textContent=$('gateName').textContent=brand
 }
-try{appearance(localStorage.getItem('look')||'lagoon',localStorage.getItem('brand')||'Cove')}catch{}
+try{appearance(localStorage.getItem('look')||'orbit',localStorage.getItem('brand')||'Cove')}catch{}
 $('cancelLook').onclick=()=>$('appearance').close()
 let savedTheme
 $('looks').onclick=()=>{
@@ -261,7 +294,7 @@ $('saveLook').onclick=()=>{
  try{localStorage.setItem('look',$('theme').value);localStorage.setItem('brand',brand)}catch{notify('Appearance saved for this tab only.')}
 }
 const status=await api('status').catch(()=>{node('p','Connection unavailable.',document.querySelector('.panel'));button(document.querySelector('.panel'),'Retry',()=>location.reload());return null})
-$('logout').onclick=async()=>{await api('logout');location.replace('/')}
+$('logout').onclick=async()=>{await api('logout');try{await (await registration?.pushManager.getSubscription())?.unsubscribe()}catch{}location.replace('/')}
 if(status?.login)$('welcome').hidden=false
 else if(status){
  const pin=$('pin'),form=$('auth')
@@ -283,9 +316,10 @@ else if(status){
   pin.readOnly=true
   pin.setAttribute('aria-busy','true')
   try{
-   const data={pin:pin.value}
+   const data={pin:pin.value,device:deviceId,label:deviceLabel}
    if(status.setup)Object.assign(data,{name:$('handle').value,pub:await publicKey(keys),pic:await portrait($('photo').files[0])})
-   await api('pin',data)
+   const result=await api('pin',data)
+   if(result.pending&&!$('deviceCode').value){$('linkLabel').hidden=false;throw Error('Link this new device using a code from an existing browser.')}
    if(!keys||$('deviceCode').value){
     const profile=await api('list')
     const linked=await restore($('deviceCode').value,id=>api('claim',{id}),profile.pub)
@@ -347,7 +381,9 @@ async function list(){
  if(version!==listVersion)return
  if(info.pub!==own)throw Error('Device key mismatch')
  user=info.name
- accepted=info.contacts.filter(p=>p.ok)
+ const oldAccepted=accepted;accepted=info.contacts.filter(p=>p.ok)
+ for(const p of oldAccepted){const next=accepted.find(x=>x.name===p.name);if(!next||next.start!==p.start){forgetChat(p.name);if(current?.name===p.name)closeChat()}}
+ if(current){const p=accepted.find(x=>x.name===current.name);if(p){current.receipts=p;updateReceipts(current);$('typingStatus').hidden=!p.typing;$('typingStatus').textContent=p.typing?'@'+p.name+' is typing…':''}}
  warm()
  $('linkDevice').textContent=keys.linked?'Update linked chats':'Link device'
  const cache=JSON.stringify(info)
@@ -394,7 +430,7 @@ async function start(){
  $('gate').hidden=true
  $('home').hidden=false
  $('lock').onclick=async()=>{
- document.body.hidden=true
+ stopRecording();document.body.hidden=true
  try{await api('lock');location.replace('/')}catch{document.body.hidden=false;notify('Lock failed. Close this tab.')}
  }
  for(const ev of ['keydown','pointerdown','scroll'])addEventListener(ev,()=>last=Date.now(),true)
@@ -416,6 +452,7 @@ async function start(){
  poll()
 }
 function closeChat(){
+ stopRecording();if(current)sendTyping(current,false);$('typingStatus').hidden=true
  current=null
  for(const el of $('feed').children)URL.revokeObjectURL(el.url||'')
  $('feed').replaceChildren()
@@ -434,7 +471,8 @@ async function openChat(p){
  if(!known)await store(key,p.pub)
  const cipher=await channel(keys,p.pub)
  closeChat()
- current={name:p.name,cipher,after:0,seen:0,incoming:0,queue:Promise.resolve(),pending:0,sent:new Map()}
+ current={name:p.name,cipher,after:p.start||0,seen:0,incoming:0,delivered:0,receipts:p,queue:Promise.resolve(),pending:0,sent:new Map()}
+ $('typingStatus').hidden=!p.typing;$('typingStatus').textContent=p.typing?'@'+p.name+' is typing…':''
  $('home').className='active'
  updateIndicators()
  $('empty').hidden=true
@@ -469,10 +507,10 @@ async function display(chat,m,el){
  el.replaceChildren()
  if(h.text)node('div',h.text,el)
  if(h.file){
- const type=/^(image\/(png|jpeg|webp|gif)|video\/(mp4|webm|quicktime))$/.test(h.type)?h.type:'application/octet-stream'
+ const type=/^(image\/(png|jpeg|webp|gif)|video\/(mp4|webm|quicktime)|audio\/(webm|mp4|ogg|mpeg|wav|aac))$/.test(h.type)?h.type:'application/octet-stream'
  el.url=URL.createObjectURL(new Blob([body],{type}))
- if(type.startsWith('image')||type.startsWith('video')){
- const media=node(type.startsWith('image')?'img':'video','',el)
+ if(type.startsWith('image')||type.startsWith('video')||type.startsWith('audio')){
+ const media=node(type.startsWith('image')?'img':type.startsWith('audio')?'audio':'video','',el)
  media.controls=true
  media.src=el.url
  }
@@ -481,6 +519,7 @@ async function display(chat,m,el){
  a.href=el.url
  }
  const stamp=node('time',new Date(m.t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),el)
+ if(m.mine)node('span','',stamp).className='receipt'
  stamp.title='Expires '+new Date(m.t+259200000).toLocaleString()
 }
 async function refresh(chat){
@@ -525,8 +564,20 @@ async function refresh(chat){
  if(!m.mine)chat.incoming=m.id
  if(bottom)feed.scrollTop=feed.scrollHeight
  }
- if(current===chat){updateIndicators();await markSeen()}
+ if(current===chat){updateReceipts(chat);updateIndicators();if(chat.incoming>chat.delivered){await api('delivered',{name:chat.name,id:chat.incoming});chat.delivered=chat.incoming}await markSeen()}
  }finally{chat.busy=false}
+}
+function updateReceipts(chat){
+ if(current!==chat)return;for(const el of $('feed').querySelectorAll('article.mine')){const id=Number(el.dataset.id||el.dataset.receiptId),mark=el.querySelector('.receipt');if(!id||!mark)continue;const state=id<=(chat.receipts?.read||0)?'Read':id<=(chat.receipts?.delivered||0)?'Delivered':'Sent';mark.textContent=state==='Sent'?' ✓':' ✓✓';mark.dataset.state=state;mark.title=state;mark.setAttribute('aria-label',state)}
+}
+let typingTimer,lastTyping=0
+function sendTyping(chat,active){if(!chat)return;api('typing',{name:chat.name,active}).catch(()=>{})}
+$('msg').addEventListener('input',()=>{const chat=current;if(!chat)return;clearTimeout(typingTimer);if(!$('msg').value.trim()){sendTyping(chat,false);lastTyping=0;return}if(Date.now()-lastTyping>2000){sendTyping(chat,true);lastTyping=Date.now()}typingTimer=setTimeout(()=>{sendTyping(chat,false);lastTyping=0},3500)})
+let recorder,recordStream,recordTimer,recordChat,recordCancelled=false,requestingMic=false
+function stopRecording(cancel=true){if(!recorder)return;recordCancelled=cancel;clearTimeout(recordTimer);if(recorder.state!=='inactive')recorder.stop()}
+$('voice').onclick=async()=>{
+ if(recorder){stopRecording(false);return}if(!current||!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)return notify('Voice recording is unavailable in this browser.')
+ if(requestingMic)return;requestingMic=true;const chat=current;try{recordStream=await navigator.mediaDevices.getUserMedia({audio:true});if(current!==chat){recordStream.getTracks().forEach(t=>t.stop());return}const choices=['audio/webm;codecs=opus','audio/mp4','audio/ogg;codecs=opus'];const mimeType=choices.find(t=>MediaRecorder.isTypeSupported(t));recorder=new MediaRecorder(recordStream,mimeType?{mimeType}:{});recordChat=chat;recordCancelled=false;const chunks=[];recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};recorder.onstop=()=>{const type=recorder.mimeType.split(';')[0]||'audio/webm';recordStream.getTracks().forEach(t=>t.stop());recorder=null;recordStream=null;$('voice').textContent='🎙';$('voice').setAttribute('aria-label','Record voice note');if(recordCancelled||current!==recordChat)return;const ext=type.includes('mp4')?'m4a':type.includes('ogg')?'ogg':'webm';const file=new File(chunks,'voice-note.'+ext,{type});if(!file.size||file.size>max)return notify('Voice note is empty or too large.');picked=file;$('file').value='';$('selected').textContent='× Voice note · tap Send';$('selected').hidden=false};recorder.onerror=()=>{stopRecording(true);notify('Recording failed')};recorder.start(250);$('voice').textContent='■';$('voice').setAttribute('aria-label','Stop recording');recordTimer=setTimeout(()=>stopRecording(false),60000)}catch(e){recordStream?.getTracks().forEach(t=>t.stop());recordStream=null;recorder=null;notify('Microphone unavailable or permission denied.')}finally{requestingMic=false}
 }
 const groups={
  Faces:'😀 😃 😄 😁 😆 😅 😂 🤣 🥲 😊 😇 🙂 🙃 😉 😌 😍 🥰 😘 😗 😚 😙 😋 😛 😝 😜 🤪 🤨 🧐 🤓 😎 🥸 🤩 🥳 😏 😒 😞 😔 😟 😕 🙁 😣 😖 😫 😩 🥺 🥹 😢 😭 😤 😠 😡 🤬 🤯 😳 🥵 🥶 😱 😨 😰 😥 😓 🤗 🤔 🫣 🤭 🫢 🫡 🤫 🫠 🤥 😶 😐 😑 😬 🙄 😯 😦 😧 😮 😲 🥱 😴 🤤 😪 😵 🤐 🥴 🤢 🤮 🤧 😷 🤒 🤕 🤑 🤠 😈 👿 👻 💀 🤡 👽 🤖 😺 😸 😹 😻 😼 😽 🙀 😿 😾',
@@ -612,7 +663,7 @@ function picker(kind){
     grid.scrollTop=0
     for(const symbol of items.split(' '))button(grid,symbol,()=>{
      const input=$('msg')
-     if(input.value.length+symbol.length<=input.maxLength)input.setRangeText(symbol,input.selectionStart,input.selectionEnd,'end')
+     if(input.value.length+symbol.length<=input.maxLength){input.setRangeText(symbol,input.selectionStart,input.selectionEnd,'end');input.dispatchEvent(new Event('input'))}
     })
    })
   }
@@ -637,6 +688,7 @@ $('compose').onsubmit=e=>{
  if(file?.size>max){$('selected').click();return notify('Choose a file up to 16 MiB')}
  if(chat.pending>=8)return notify('Wait for the current messages to send.')
  $('msg').value=''
+ clearTimeout(typingTimer);sendTyping(chat,false);lastTyping=0
  $('selected').click()
  $('tray').hidden=true
  $('msg').focus()
@@ -648,6 +700,7 @@ $('compose').onsubmit=e=>{
   const a=node('a',file.name,el)
   a.download=file.name
   a.href=el.url=URL.createObjectURL(file)
+  if(file.type.startsWith('audio/')){const audio=node('audio','',el);audio.controls=true;audio.src=el.url}
   if(file.type==='image/gif'){const img=node('img','',el);img.src=el.url;img.alt=file.name}
  }
  const state=node('time','',el)
@@ -675,8 +728,9 @@ $('compose').onsubmit=e=>{
     el.dataset.until=receipt.t+259200000
     chat.sent.set(receipt.id,el)
     state.textContent=new Date(receipt.t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})
-    state.append(icon('check'))
+    node('span','✓',state).className='receipt'
     state.title='Sent'
+    el.dataset.receiptId=receipt.id;updateReceipts(chat)
    }catch(e){
     if(chat!==current)return notify('Send failed in @'+chat.name)
     state.replaceChildren()
@@ -687,3 +741,4 @@ $('compose').onsubmit=e=>{
  }
  enqueue()
 }
+

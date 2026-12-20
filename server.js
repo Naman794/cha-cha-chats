@@ -2,6 +2,7 @@ import {connect,create,contacts,send,timeline,read} from './database.js'
 import {createServer} from 'node:http'
 import {createHmac,randomBytes,createECDH,scrypt,timingSafeEqual} from 'node:crypto'
 import {promisify} from 'node:util'
+import {vapid,validEndpoint,push} from './push.js'
 import {readFileSync} from 'node:fs'
 const {PORT=3000,SECRET,GOOGLE_CLIENT_ID:client_id,GOOGLE_CLIENT_SECRET:client_secret,RENDER_EXTERNAL_URL,ORIGIN}=process.env
 const origin=ORIGIN||RENDER_EXTERNAL_URL||'http://localhost:'+PORT
@@ -11,11 +12,30 @@ const testing=process.env.NODE_ENV==='test'
 export const db=testing&&!process.env.TEST_MONGODB_URI
  ?await (await import('./mock.js')).memory()
  :await connect(testing?process.env.TEST_MONGODB_URI:process.env.MONGODB_URI,testing)
-const {users,sessions,pairs}=db
+const {users,sessions,pairs,devices,blocks}=db
+const webPush=vapid(SECRET,origin),pushTimes=new Map()
+async function notifyUser(u){
+ const now=Date.now()
+ for(const [k,t] of pushTimes)if(now-t>60000)pushTimes.delete(k)
+ if(now-(pushTimes.get(u)||0)<10000)return
+ pushTimes.set(u,now)
+ for(const d of await devices.find({u,revoked:{$ne:true}}).toArray())if(d.endpoint){
+  try{if(!await push(d.endpoint,webPush))await devices.updateOne({_id:d._id,endpoint:d.endpoint},{$set:{endpoint:null}})}catch{}
+ }
+}
+const deviceKey=(u,token)=>hash('device:'+u+':'+token)
+const deviceToken=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)
+const allowedLabel=v=>typeof v==='string'?v.slice(0,60):'Browser'
+async function registerDevice(u,id,label){
+ await create(devices,{_id:id,u,label,created:Date.now(),last:Date.now(),revoked:false})
+ await devices.updateOne({_id:id,u},{$set:{last:Date.now()}})
+}
+const blocked=async(u,v)=>Boolean(await blocks.findOne({_id:u+':'+v})||await blocks.findOne({_id:v+':'+u}))
+
 const hash=x=>createHmac('sha256',SECRET).update(x).digest('hex')
 const rand=()=>randomBytes(32).toString('hex')
 function check(v,msg='Access denied'){if(!v)throw Error(msg,{cause:403})}
-const assets={'/qr.js':'qr.js','/':'index.html','/app.js':'app.js','/crypto.js':'crypto.js','/style.css':'style.css'}
+const assets={'/qr.js':'qr.js','/':'index.html','/app.js':'app.js','/crypto.js':'crypto.js','/style.css':'style.css','/manifest.webmanifest':'manifest.webmanifest','/sw.js':'sw.js','/icon.svg':'icon.svg','/icon-192.png':'icon-192.png','/icon-512.png':'icon-512.png'}
 const busy=new Set()
 export const server=createServer(async(req,res)=>{
  const url=new URL(req.url,origin), path=url.pathname
@@ -26,11 +46,11 @@ export const server=createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store')
  res.setHeader('Referrer-Policy','no-referrer')
  res.setHeader('X-Content-Type-Options','nosniff')
- res.setHeader('Content-Security-Policy',"default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; img-src 'self' data: blob:; media-src blob:")
+ res.setHeader('Content-Security-Policy',"default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; img-src 'self' data: blob:; media-src blob:; worker-src 'self'; manifest-src 'self'")
  try{
  if(path==='/health')return res.end('ok')
  if(Object.hasOwn(assets,path)){
- res.setHeader('Content-Type',path==='/'?'text/html; charset=utf-8':path.endsWith('js')?'text/javascript':'text/css')
+ res.setHeader('Content-Type',path==='/'?'text/html; charset=utf-8':path.endsWith('js')?'text/javascript':path.endsWith('webmanifest')?'application/manifest+json':path.endsWith('svg')?'image/svg+xml':path.endsWith('png')?'image/png':'text/css')
  return res.end(readFileSync(assets[path]))
  }
  if(path==='/login'){
@@ -57,7 +77,7 @@ export const server=createServer(async(req,res)=>{
  const initial=await session()
  if(!initial)return json({login:true})
  const u=initial.u
- if(path==='/logout'){set('sid','',0);await sessions.deleteOne({_id:token});return json({})}
+ if(path==='/logout'){set('sid','',0);if(initial.device)await devices.updateOne({_id:initial.device,u},{$set:{endpoint:null}});await sessions.deleteOne({_id:token});return json({})}
  if(path==='/lock'){await sessions.updateOne({_id:token},{$set:{access:0}});return json({})}
  const chunks=[]
  let size=0
@@ -66,9 +86,14 @@ export const server=createServer(async(req,res)=>{
  const me=await users.findOne({_id:u})
  const s=await session()
  check(s)
- if(path==='/status')return json({u,setup:!me,locked:s.access<=Date.now()})
+ const activeDevice=s.device?await devices.findOne({_id:s.device,u,revoked:{$ne:true}}):null
+ if(path==='/status')return json({u,setup:!me,locked:s.access<=Date.now()||!activeDevice})
  if(path==='/pin'){
- const {pin,name,pic,pub}=data
+ const {pin,name,pic,pub,device,label}=data
+ check(deviceToken(device),'Reload to register this browser')
+ const did=deviceKey(u,device)
+ const existing=await devices.findOne({_id:did,u})
+ check(!existing?.revoked,'This device was revoked. Clear its site data and link again.')
  check(typeof pin==='string'&&/^\d{4}$/.test(pin)&&!busy.has(u)&&!(me?.retry>Date.now()),'Use four digits or wait before retrying')
  busy.add(u)
  try{
@@ -85,11 +110,37 @@ export const server=createServer(async(req,res)=>{
  check(false,'Incorrect PIN. Retry delay increases with each attempt.')
  }
  await users.updateOne({_id:u},{$set:{fail:0,retry:0}})
- await sessions.updateOne({_id:token},{$set:{access:Date.now()+300000}})
- return json({})
+ const known=await devices.findOne({u})
+ const pending=Boolean(known&&!existing)
+ if(!pending)await registerDevice(u,did,allowedLabel(label))
+ await sessions.updateOne({_id:token},{$set:{access:Date.now()+300000,device:did,pending,label:allowedLabel(label)}})
+ return json({pending})
  }finally{busy.delete(u)}
  }
- if(!me||s.access<=Date.now())return json({locked:true})
+ if(!me||s.access<=Date.now()||!s.device)return json({locked:true})
+ if(!activeDevice&&!s.pending)return json({locked:true})
+ if(s.pending&&path==='/list')return json({name:me.name,pub:me.pub,pic:me.pic,contacts:[]})
+ if(s.pending&&path!=='/claim')return json({locked:true})
+ if(path==='/devices'){
+  const rows=await devices.find({u,revoked:{$ne:true}}).toArray()
+  return json({devices:rows.map(d=>({id:d._id,label:d.label,last:d.last,current:d._id===s.device,push:!!d.endpoint}))})
+ }
+ if(path==='/revoke'){
+  check(typeof data.id==='string'&&data.id!==s.device)
+  check((await devices.updateOne({_id:data.id,u,revoked:{$ne:true}},{$set:{revoked:true,endpoint:null}})).modifiedCount)
+  await sessions.updateMany({u,device:data.id},{$set:{access:0,pending:false}})
+  return json({})
+ }
+ if(path==='/push-key')return json({key:webPush.publicKey})
+ if(path==='/push-subscribe'){
+  check(data.endpoint===null||validEndpoint(data.endpoint),'Unsupported push provider')
+  await devices.updateOne({_id:s.device,u,revoked:{$ne:true}},{$set:{endpoint:data.endpoint}})
+  return json({})
+ }
+ if(path==='/blocked'){
+  const rows=await blocks.find({u}).toArray()
+  return json({names:rows.map(x=>x.name)})
+ }
  if(path==='/link'||path==='/claim'){
   check(typeof data.id==='string'&&/^[A-Za-z0-9+/]{43}=$/.test(data.id))
   const _id='link:'+hash(u+':'+data.id)
@@ -101,14 +152,23 @@ export const server=createServer(async(req,res)=>{
   const filter={_id,u,expires:{$gt:new Date()}}
   const item=await sessions.findOne(filter)
   check(item&&(await sessions.deleteOne(filter)).deletedCount===1,'Invalid or expired device code.')
+  if(s.pending){
+   check(!(await devices.findOne({_id:s.device,u}))?.revoked,'Device revoked')
+   await registerDevice(u,s.device,s.label)
+   await sessions.updateOne({_id:token},{$set:{pending:false}})
+  }
   return json({box:item.box})
  }
- if(path==='/touch')await sessions.updateOne({_id:token},{$set:{access:Date.now()+300000}})
+ if(path==='/touch'){await sessions.updateOne({_id:token},{$set:{access:Date.now()+300000}});await devices.updateOne({_id:s.device,u},{$set:{last:Date.now()}})}
  const name=path==='/send'?url.searchParams.get('name'):data.name
  const peer=typeof name==='string'?await users.findOne({name},{projection:{_id:1}}):null
  if(path==='/invite'){
  check(peer&&peer._id!==u,'Check the username')
- check(await create(pairs,{_id:[u,peer._id].sort().join('-'),a:u,b:peer._id,ok:false,sequence:0}),'Already invited')
+ check(!await blocked(u,peer._id),'Invitation unavailable')
+ const id=[u,peer._id].sort().join('-')
+ const old=await pairs.findOne({_id:id})
+ if(old?.removed){check((await pairs.updateOne({_id:id,removed:true},{$set:{a:u,b:peer._id,ok:false,removed:false,start:old.sequence,aTyping:0,bTyping:0,aDelivered:0,bDelivered:0,aRead:0,bRead:0}})).modifiedCount,'Already invited')}
+ else check(await create(pairs,{_id:id,a:u,b:peer._id,ok:false,sequence:0}),'Already invited')
  }
  if(path==='/list'||path==='/invite'||path==='/touch'){
  const list=await contacts(db,u)
@@ -117,26 +177,40 @@ export const server=createServer(async(req,res)=>{
  check(peer)
  const k=[u,peer._id].sort().join('-')
  const pair=await pairs.findOne({_id:k})
- check(pair)
+ if(path==='/block'||path==='/unblock'||path==='/remove'){
+  check(peer._id!==u)
+  if(path==='/unblock'){await blocks.deleteOne({_id:u+':'+peer._id});return json({})}
+  if(path==='/block')await create(blocks,{_id:u+':'+peer._id,u,v:peer._id,name})
+  if(pair)await pairs.updateOne({_id:k},{$set:{removed:true,ok:false,aTyping:0,bTyping:0}})
+  return json({})
+ }
+ check(pair&&!pair.removed&&!await blocked(u,peer._id))
  if(path==='/accept'||path==='/decline'){
  check(pair.b===u&&!pair.ok)
  const pending={_id:k,b:u,ok:false}
  if(path==='/accept')check((await pairs.updateOne(pending,{$set:{ok:true}})).modifiedCount)
- else check((await pairs.deleteOne(pending)).deletedCount)
+ else check((await pairs.updateOne(pending,{$set:{removed:true,ok:false}})).modifiedCount)
  return json({})
  }
  check(pair.ok)
- if(path==='/seen'){
-  check(Number.isSafeInteger(data.id)&&data.id>0&&data.id<=pair.sequence)
-  await db.messages.updateMany({k,a:peer._id,id:{$lte:data.id},seen:{$ne:true}},{$set:{seen:true}})
+ const side=pair.a===u?'a':'b'
+ if(path==='/typing'){
+  check(typeof data.active==='boolean')
+  await pairs.updateOne({_id:k,ok:true},{$set:{[side+'Typing']:data.active?Date.now()+5000:0}})
+  return json({})
+ }
+ if(path==='/delivered'||path==='/seen'){
+  check(Number.isSafeInteger(data.id)&&data.id>(pair.start||0)&&data.id<=pair.sequence)
+  await pairs.updateOne({_id:k,ok:true},{$max:{[side+'Delivered']:data.id,...(path==='/seen'?{[side+'Read']:data.id}:{})}})
+  if(path==='/seen')await db.messages.updateMany({k,a:peer._id,id:{$lte:data.id},seen:{$ne:true}},{$set:{seen:true}})
   return json({})
  }
  if(path==='/timeline'){
   check(Number.isSafeInteger(data.after)&&data.after>=0)
-  return json(await timeline(db,k,u,data.after))
+  return json(await timeline(db,k,u,Math.max(data.after,pair.start||0)))
  }
  if(path==='/get'){
- check(Number.isSafeInteger(data.id)&&data.id>0)
+ check(Number.isSafeInteger(data.id)&&data.id>(pair.start||0))
  const msg=await read(db,k,data.id)
  check(msg,'Message expired')
  return res.writeHead(200,{'Content-Type':'application/octet-stream'}).end(msg)
@@ -144,7 +218,9 @@ export const server=createServer(async(req,res)=>{
  check(path==='/send'&&size>=28)
  const receipt=await send(db,k,u,raw)
  check(receipt,'72-hour upload quota reached')
+ if(!testing)void notifyUser(peer._id).catch(()=>{})
  return json(receipt)
  }catch(e){if(e.code)console.error('Request failed',e.code);return res.writeHead(e.cause===403?403:400,{'Content-Type':'text/plain'}).end(e.cause===403?e.message:'Request failed')}
 })
 if(process.env.NODE_ENV!=='test')server.listen(+PORT,secure?'0.0.0.0':'127.0.0.1')
+

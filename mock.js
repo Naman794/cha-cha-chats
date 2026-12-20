@@ -31,6 +31,7 @@ function collection(){
    if(!row)return {modifiedCount:0}
    Object.assign(row,op.$set)
    for(const [k,n] of Object.entries(op.$inc||{}))row[k]=(row[k]||0)+n
+   for(const [k,n] of Object.entries(op.$max||{}))row[k]=Math.max(row[k]||0,n)
    return {modifiedCount:1}
   },
   findOneAndUpdate(q,op){this.updateOne(q,op);return this.findOne(q)},
@@ -38,3 +39,4 @@ function collection(){
  }
 }
 export async function memory(){return {...await collections(collection),close(){}}}
+

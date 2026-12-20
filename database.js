@@ -102,32 +102,35 @@ export function diagnosis(error,stage){
  return 'CONFIG: verify database name and index privileges'
 }
 export async function collections(get){
- const users=get('users'),sessions=get('sessions'),pairs=get('pairs'),messages=get('messages'),parts=get('parts')
+ const users=get('users'),sessions=get('sessions'),pairs=get('pairs'),messages=get('messages'),parts=get('parts'),devices=get('devices'),blocks=get('blocks')
  await users.createIndex({name:1},{unique:true})
  await pairs.createIndex({a:1})
  await pairs.createIndex({b:1})
  await messages.createIndex({k:1,id:1},{unique:true})
  await messages.createIndex({a:1,expires:1})
  for(const c of [sessions,messages,parts])await c.createIndex({expires:1},{expireAfterSeconds:0})
- return {users,sessions,pairs,messages,parts}
+ await devices.createIndex({u:1})
+ await blocks.createIndex({u:1})
+ return {users,sessions,pairs,messages,parts,devices,blocks}
 }
 export async function create(c,doc){
  try{await c.insertOne(doc);return true}
  catch(e){if(e.code===11000)return false;throw e}
 }
 export async function contacts({users,pairs,messages},u){
- const links=await pairs.find({$or:[{a:u},{b:u}]}).toArray()
+ const links=(await pairs.find({$or:[{a:u},{b:u}]}).toArray()).filter(p=>!p.removed)
  const byId=new Map(links.map(p=>[p.a===u?p.b:p.a,p]))
  const counts=new Map()
  const keys=links.filter(p=>p.ok).map(p=>p._id)
  if(keys.length){
-  const unread=await messages.find({k:{$in:keys},a:{$ne:u},seen:{$ne:true},expires:{$gt:new Date()}},{projection:{_id:0,k:1}}).toArray()
-  for(const {k} of unread)counts.set(k,(counts.get(k)||0)+1)
+  const unread=await messages.find({k:{$in:keys},a:{$ne:u},seen:{$ne:true},expires:{$gt:new Date()}},{projection:{_id:0,k:1,id:1}}).toArray()
+  const starts=new Map(links.map(p=>[p._id,p.start||0]))
+  for(const {k,id} of unread)if(id>starts.get(k))counts.set(k,(counts.get(k)||0)+1)
  }
  const profiles=await users.find({_id:{$in:[...byId.keys()]}},{projection:{name:1,pic:1,pub:1}}).toArray()
  return profiles.map(({_id,name,pic,pub})=>{
   const p=byId.get(_id)
-  return {name,pic,pub,ok:p.ok,outgoing:p.a===u,latest:p.sequence,unread:counts.get(p._id)||0}
+  return {name,pic,pub,ok:p.ok,outgoing:p.a===u,latest:p.sequence,unread:counts.get(p._id)||0,start:p.start||0,delivered:(p.a===u?p.bDelivered:p.aDelivered)||0,read:(p.a===u?p.bRead:p.aRead)||0,typing:((p.a===u?p.bTyping:p.aTyping)||0)>Date.now()}
  })
 }
 // One Render instance. Serialize final writes so polling never skips a late lower id.
@@ -142,7 +145,7 @@ async function save({messages,parts,pairs},k,a,body){
   {$match:{a,expires:{$gt:new Date()}}},{$group:{_id:null,total:{$sum:'$bytes'}}}
  ]).toArray()
  if((usage?.total||0)+body.length>128*1024*1024)return false
- const pair=await pairs.findOneAndUpdate({_id:k,ok:true},{$inc:{sequence:1}},{returnDocument:'after',includeResultMetadata:false})
+ const pair=await pairs.findOneAndUpdate({_id:k,ok:true,removed:{$ne:true}},{$inc:{sequence:1}},{returnDocument:'after',includeResultMetadata:false})
  if(!pair)throw Error('Unknown pair')
  const t=Date.now(),expires=new Date(t+lifetime),_id=randomUUID()
  // Publish metadata last. Interrupted uploads expire even without their parent.
@@ -168,3 +171,4 @@ export async function read({messages,parts},k,id){
  }
  return msg.expires>Date.now()?Buffer.concat(chunks):null
 }
+
