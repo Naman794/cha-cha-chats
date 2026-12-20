@@ -42,8 +42,11 @@ test('two clients, access controls and retention',async t=>{
  assert.equal((await send()).status,403)
  assert.equal((await a.post('accept',{name:'bob'})).status,403)
  assert.equal((await b.post('accept',{name:'alice'})).status,200)
- assert.equal((await send()).status,200)
+ const sent=await send()
+ assert.equal(sent.status,200)
+ const receipt=await sent.json()
  const [row]=await (await b.post('timeline',{name:'alice',after:0})).json()
+ assert.deepEqual(receipt,{id:row.id,t:row.t})
  const query={name:'alice',id:row.id}
  assert.equal((await c.post('get',query)).status,403)
  const buf=await (await b.post('get',query)).arrayBuffer()
@@ -71,6 +74,10 @@ test('two clients, access controls and retention',async t=>{
  await a.post('lock')
  assert.ok((await (await a.post('list')).json()).locked)
  assert.equal((await a.post('pin',{pin:'0000'})).status,403)
+ assert.ok((await (await a.post('list')).json()).locked)
+ await b.post('lock')
+ assert.equal((await b.post('pin',{pin:'0345'})).status,200)
+ assert.equal((await (await b.post('list')).json()).name,'bob')
 })
 
 test('Atlas diagnostics classify nested failures without leaking credentials',()=>{

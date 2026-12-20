@@ -124,9 +124,9 @@ export const server=createServer(async(req,res)=>{
  return res.writeHead(200,{'Content-Type':'application/octet-stream'}).end(msg)
  }
  check(path==='/send'&&size>=28)
- check(await send(db,k,u,raw),'72-hour upload quota reached')
-
- return json({})
+ const receipt=await send(db,k,u,raw)
+ check(receipt,'72-hour upload quota reached')
+ return json(receipt)
  }catch(e){if(e.code)console.error('Request failed',e.code);return res.writeHead(e.cause===403?403:400,{'Content-Type':'text/plain'}).end(e.cause===403?e.message:'Request failed')}
 })
 if(process.env.NODE_ENV!=='test')server.listen(+PORT,secure?'0.0.0.0':'127.0.0.1')

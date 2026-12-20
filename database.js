@@ -145,7 +145,7 @@ async function save({messages,parts,pairs},k,a,body){
   await parts.insertOne({_id:_id+':'+count++,expires,body:body.subarray(offset,offset+chunkSize)})
  }
  await messages.insertOne({_id,k,a,id:pair.sequence,t,expires,bytes:body.length,count})
- return true
+ return {id:pair.sequence,t}
 }
 export async function timeline({messages},k,u,after){
  const rows=await messages.find({k,id:{$gt:after},expires:{$gt:new Date()}}).sort({id:1}).limit(50).toArray()

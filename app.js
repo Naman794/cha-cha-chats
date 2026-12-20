@@ -55,11 +55,41 @@ async function portrait(file){
  image.close()
  return canvas.toDataURL('image/jpeg',.8)
 }
-const status=await api('status')
+const paths={
+ back:'M20 12H4m7-7-7 7 7 7',
+ verify:'M12 2 3.5 5.5V11Q4 18 12 22Q20 18 20.5 11V5.5ZM8 12l3 3 5-6',
+ attach:'M20 11 11 20a6 6 0 0 1-8-9l8-8a4.3 4.3 0 0 1 6 6l-8 8a2 2 0 0 1-3-3l8-8',
+ emoji:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M8 14q4 5 8 0M9 9v.5m6-.5v.5',
+ send:'M3 3 22 12 3 21l3-9Zm3 9h15',
+ lock:'M5 10h14v11H5zM8 10V7a4 4 0 1 1 8 0v3m-4 5v2',
+ logout:'M10 3H4v18h6m-1-9h12m-5-5 5 5-5 5',
+ inviteBtn:'M14 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 21v-2a7 5 0 0 1 14 0v2m3-13v6m-3-3h6',
+ check:'M4 12l5 5L20 6',clock:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M12 6v6l4 2',
+ decline:'M6 6l12 12M18 6 6 18'
+}
+function icon(name){
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
+ svg.setAttribute('viewBox','0 0 24 24')
+ svg.setAttribute('aria-hidden','true')
+ const path=document.createElementNS(svg.namespaceURI,'path')
+ path.setAttribute('d',paths[name])
+ svg.append(path)
+ return svg
+}
+for(const [id,label] of Object.entries({back:'Back to chats',verify:'Verify keys',attach:'Attach file (16 MiB max)',emoji:'Emoji',send:'Send',logout:'Sign out',inviteBtn:'Invite',lock:'Lock'})){
+ const b=$(id)
+ b.title=label
+ b.setAttribute('aria-label',label)
+ b.replaceChildren(icon(id))
+ if(['logout','lock','inviteBtn','verify'].includes(id))node('span',label,b)
+}
+$('privacy').prepend(icon('lock'))
+$('attach').onclick=()=>$('file').click()
+const status=await api('status').catch(()=>{node('p','Connection unavailable.',document.querySelector('.panel'));button(document.querySelector('.panel'),'Retry',()=>location.reload());return null})
 $('logout').onclick=async()=>{await api('logout');location.replace('/')}
-if(!status.login){
- $('welcome').hidden=true
- $('auth').hidden=false
+if(status?.login)$('welcome').hidden=false
+else if(status){
+ const pin=$('pin'),form=$('auth')
  $('title').textContent=status.setup?'Your profile':'Welcome back'
  $('profile').hidden=!status.setup
  $('handle').required=status.setup
@@ -68,16 +98,48 @@ if(!status.login){
  keys=await generate()
  await store(status.u,keys)
  }
- if(!keys)notify('Open Cove in the original browser. Your device key is missing.')
- $('auth').onsubmit=async e=>{
- e.preventDefault()
- if(!keys)return notify('Use your original browser profile.')
- await api('pin',{name:$('handle').value,pin:$('pin').value,pub:await publicKey(keys),pic:await portrait($('photo').files[0])})
- location.replace('/')
+ let checking=false
+ async function unlock(){
+  if(checking||pin.value.length!==4)return
+  if(!form.reportValidity()){pin.value='';return}
+  if(!keys)return notify('Use your original browser profile.')
+  checking=true
+  pin.readOnly=true
+  pin.setAttribute('aria-busy','true')
+  try{
+   const data={pin:pin.value}
+   if(status.setup)Object.assign(data,{name:$('handle').value,pub:await publicKey(keys),pic:await portrait($('photo').files[0])})
+   await api('pin',data)
+   pin.value=''
+   await start()
+  }catch(e){
+   pin.value=''
+   pin.setAttribute('aria-invalid','true')
+   $('pinError').textContent=e.message.startsWith('Incorrect PIN')?'Incorrect passcode. Try again.':e.message
+   if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
+    pin.animate([0,-8,7,-5,4,0].map(x=>({transform:'translateX('+x+'px)'})),300)
+  }finally{
+   checking=false
+   pin.readOnly=false
+   pin.removeAttribute('aria-busy')
+   if(!$('gate').hidden)pin.focus()
+  }
  }
- if(!status.locked&&!status.setup&&keys)await start()
+ pin.oninput=()=>{
+  pin.value=pin.value.replace(/\D/g,'').slice(0,4)
+  pin.removeAttribute('aria-invalid')
+  $('pinError').textContent=''
+  unlock()
+ }
+ form.onsubmit=e=>{e.preventDefault();unlock()}
+ if(!keys||status.locked||status.setup){
+  form.hidden=false
+  if(!keys){pin.disabled=true;$('pinError').textContent='Open Cove in the original browser. Your device key is missing.'}
+  else if(!status.setup)pin.focus()
+ }else await start()
 }
 function avatar(parent,p){
+ if(!p.pic){node('span',p.name[0].toUpperCase(),parent).className='avatar';return}
  if(p.pic){const img=node('img','',parent);img.className='avatar';img.src=p.pic}
 }
 async function list(){
@@ -102,12 +164,13 @@ async function list(){
  if(p.outgoing)node('small','SENT',row)
  else for(const action of ['Accept','Decline'])button(row,action,async()=>{
  await api(action.toLowerCase(),{name:p.name});await list()
- })
+ }).prepend(icon(action==='Accept'?'check':'decline'))
  }
  }
 }
 async function start(){
  await list()
+ last=touch=Date.now()
  $('gate').hidden=true
  $('home').hidden=false
  $('lock').onclick=async()=>{
@@ -126,8 +189,8 @@ async function start(){
  try{
  if(Date.now()-last>=300000)return $('lock').click()
  if(last>touch&&Date.now()-touch>30000){await api('touch');touch=Date.now()}
- if(++ticks%3===0)await list()
  if(current)await refresh(current)
+ if(++ticks%3===0)await list()
  }finally{setTimeout(poll,1700)}
  }
  poll()
@@ -151,11 +214,13 @@ async function openChat(p){
  if(!known)await store(key,p.pub)
  const cipher=await channel(keys,p.pub)
  closeChat()
- current={name:p.name,cipher,after:0}
+ current={name:p.name,cipher,after:0,queue:Promise.resolve(),pending:0,sent:new Map()}
  $('home').className='active'
  $('empty').hidden=true
  $('thread').hidden=false
- $('who').textContent='@'+p.name
+ $('who').replaceChildren()
+ avatar($('who'),p)
+ node('strong','@'+p.name,$('who'))
  $('verify').onclick=()=>{$('code').textContent=cipher.fingerprint;$('dialog').showModal()}
  await refresh(current)
 }
@@ -209,14 +274,28 @@ async function refresh(chat){
  const feed=$('feed'),bottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<80
  for(const m of rows){
  if(current!==chat)return
- const el=node('article','',feed)
+ if(m.mine&&chat.pending)await chat.queue
+ if(current!==chat)return
+ const firstLocal=feed.querySelector('article:not([data-id])')
+ const sent=chat.sent.get(m.id)
+ const el=sent||document.createElement('article')
+ el.dataset.id=m.id
+ feed.insertBefore(el,firstLocal)
+ if(sent){
+  chat.sent.delete(m.id)
+  chat.after=m.id
+  continue
+ }
  el.dataset.until=m.t+259200000
  if(m.mine)el.className='mine'
  const load=async()=>{
- el.textContent='Opening…'
+ el.hidden=!el.childElementCount
+ el.setAttribute('aria-busy','true')
+ if(el.firstElementChild)el.firstElementChild.disabled=true
  try{await display(chat,m,el)}catch{el.replaceChildren();button(el,'Unable to open · Retry',load)}
+ finally{el.hidden=false;el.removeAttribute('aria-busy')}
  }
- if(m.bytes>256000)button(el,'Open encrypted file · '+(m.bytes/1048576).toFixed(1)+' MiB',load)
+ if(m.bytes>256000)button(el,'View file · '+(m.bytes/1048576).toFixed(1)+' MiB',load).prepend(icon('attach'))
  else await load()
  chat.after=m.id
  if(bottom)feed.scrollTop=feed.scrollHeight
@@ -231,34 +310,59 @@ $('file').onchange=()=>{
  $('selected').textContent=file?'×  '+file.name:''
 }
 $('selected').onclick=()=>{$('file').value='';$('file').onchange()}
-$('compose').onsubmit=async e=>{
+$('compose').onsubmit=e=>{
  e.preventDefault()
  const chat=current,text=$('msg').value.trim(),file=$('file').files[0]
- if(!chat||chat.sending||(!text&&!file))return
+ if(!chat||(!text&&!file))return
  if(file?.size>max){$('selected').click();return notify('Choose a file up to 16 MiB')}
- chat.sending=true
- const send=$('compose').lastElementChild
- send.disabled=true
- send.textContent='…'
- try{
- const header={text}
- let body=file||new Blob()
- if(file){
- header.file=file.name
- header.type=file.type
- if(window.CompressionStream){
- const zip=await new Response(file.stream().pipeThrough(new CompressionStream('gzip'))).blob()
- if(zip.size<file.size){header.zip=true;body=zip}
- }
- }
- const packet=await new Blob([JSON.stringify(header)+'\n',body]).arrayBuffer()
- await api('send?name='+chat.name,await chat.cipher.seal(packet))
- if(current===chat){
- if($('msg').value.trim()===text)$('msg').value=''
- $('file').value='';$('selected').hidden=true
+ if(chat.pending>=8)return notify('Wait for the current messages to send.')
+ $('msg').value=''
+ $('selected').click()
  $('tray').hidden=true
- await refresh(chat)
- $('feed').scrollTop=$('feed').scrollHeight
+ $('msg').focus()
+ const el=node('article','',$('feed'))
+ el.className='mine'
+ el.dataset.until=Date.now()+259200000
+ if(text)node('div',text,el)
+ if(file){
+  const a=node('a',file.name,el)
+  a.download=file.name
+  a.href=el.url=URL.createObjectURL(file)
  }
- }finally{chat.sending=false;send.disabled=false;send.textContent='Send'}
+ const state=node('time','',el)
+ function enqueue(){
+  state.replaceChildren(icon('clock'))
+  state.title='Sending'
+  $('feed').append(el)
+  $('feed').scrollTop=$('feed').scrollHeight
+  chat.pending++
+  chat.queue=chat.queue.then(async()=>{
+   try{
+    const header={text}
+    let body=file||new Blob()
+    if(file){
+     header.file=file.name
+     header.type=file.type
+     if(window.CompressionStream){
+      const zip=await new Response(file.stream().pipeThrough(new CompressionStream('gzip'))).blob()
+      if(zip.size<file.size){header.zip=true;body=zip}
+     }
+    }
+    const packet=await new Blob([JSON.stringify(header)+'\n',body]).arrayBuffer()
+    const receipt=await api('send?name='+chat.name,await chat.cipher.seal(packet))
+    if(chat!==current)return
+    el.dataset.until=receipt.t+259200000
+    chat.sent.set(receipt.id,el)
+    state.textContent=new Date(receipt.t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})
+    state.append(icon('check'))
+    state.title='Sent'
+   }catch(e){
+    if(chat!==current)return notify('Send failed in @'+chat.name)
+    state.replaceChildren()
+    state.title=e.message
+    button(state,'Send failed · Retry',enqueue)
+   }finally{chat.pending--}
+  })
+ }
+ enqueue()
 }

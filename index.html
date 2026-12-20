@@ -1,23 +1,23 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cove · Private chat</title><link rel="stylesheet" href="/style.css"></head>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><title>Cove · Private chat</title><link rel="stylesheet" href="/style.css"></head>
 <body><main id="gate">
 <section class="hero"><div class="brand"><i></i>cove</div><div class="sky"><div class="sun"></div><div class="hill"></div><div class="near"></div></div>
 <div class="caption">01 &nbsp; / &nbsp; DUSK AT THE COVE</div></section>
 <section class="entry"><div class="panel">
 <small>PRIVATE MESSAGING</small>
-<div id="welcome"><h1>A quiet place<br>to talk<span>.</span></h1><p>Invite someone you trust. Messages and files are encrypted on your device and disappear from the chat after 3 days.</p>
+<div hidden id="welcome"><h1>A quiet place<br>to talk<span>.</span></h1><p>Invite someone you trust. Messages and files are encrypted on your device and disappear from the chat after 3 days.</p>
 <a class="primary" href="/login"><b>G</b> Continue with Google</a><p class="fine">Only your username and picture are visible to others.</p></div>
 <form hidden id="auth"><h1 id="title"></h1>
 <div id="profile"><label>Username<input id="handle" pattern="[a-z0-9_]{3,24}" placeholder="your_name" maxlength="24"></label><label>Profile picture · optional<input type="file" accept="image/*" id="photo"></label><p class="fine">Use a permanent browser profile. Clearing site data permanently removes your chat key.</p></div>
 <label>4-digit passcode<input required type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" id="pin" autocomplete="off"></label>
-<button class="primary">Continue →</button><button type="button" id="logout">Sign out</button></form>
+<div id="pinError" role="alert"></div><button type="button" id="logout">Sign out</button></form>
 </div></section></main>
 <main hidden id="home"><aside><div class="brand"><i></i>cove</div>
-<form id="invite"><input required placeholder="Invite by username" aria-label="Username" maxlength="24" id="target"><button class="primary">Invite</button></form>
+<form id="invite"><input required placeholder="Invite by username" aria-label="Username" maxlength="24" id="target"><button id="inviteBtn" class="primary">Invite</button></form>
 <small>CHATS & INVITES</small><div id="people"></div><footer><div id="self"></div><button id="lock">Lock</button></footer></aside>
 <section id="room"><div id="empty"><i></i><h2>Your private space</h2><p>Invite a friend or open a conversation.</p></div>
 <div hidden id="thread"><header><button id="back">←</button><strong id="who"></strong><button id="verify">Verify keys</button></header>
-<div class="fine">End-to-end encrypted · Auto-delete after 3 days</div>
+<div class="fine" id="privacy">End-to-end encrypted · Auto-delete after 3 days</div>
 <div id="feed"></div>
-<button hidden id="selected" title="Remove attachment"></button><form id="compose"><label class="clip" title="File up to 16 MiB">＋<input hidden type="file" id="file"></label><button type="button" id="emoji">☺</button><input id="msg" placeholder="Message" maxlength="5000" autocomplete="off"><button class="primary">Send</button></form><div hidden id="tray"></div></div></section></main>
+<button hidden id="selected" title="Remove attachment"></button><form id="compose"><input hidden type="file" id="file"><button type="button" id="attach"></button><button type="button" id="emoji">☺</button><input id="msg" aria-label="Message" placeholder="Message" maxlength="5000" autocomplete="off"><button class="primary" id="send">Send</button></form><div hidden id="tray"></div></div></section></main>
 <dialog id="dialog"><h2>Verify this chat</h2><p>Compare all groups with your friend over another trusted channel before sharing sensitive information.</p><code id="code"></code><form method="dialog"><button>Close</button></form></dialog>
 <div hidden role="alert" id="notice"></div><script type="module" src="/app.js"></script></body></html>

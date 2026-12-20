@@ -38,3 +38,63 @@ article img,video{display:block;max-width:100%;max-height:320px}article a{text-d
 dialog{max-width:min(420px,90vw);border:0;border-radius:20px;padding:26px}
 @media(max-width:740px){#gate{flex-direction:column}.hero{height:25%;width:100%;flex:none}.entry{width:100%;flex:1;padding:24px}.caption{display:none}aside{width:100%}#home:not(.active) #room,#home.active aside{display:none}}
 #selected{overflow-wrap:anywhere;max-height:72px;overflow:auto}#thread{min-height:0}
+svg{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+button,button.primary,#privacy,#who{display:inline-flex;align-items:center;justify-content:center;gap:8px}
+button{min-height:44px;flex-shrink:0;touch-action:manipulation}
+button span{color:inherit}
+button:active{transform:scale(.96)}
+button:focus-visible,input:focus-visible{outline:2px solid #38877a;outline-offset:2px}
+header{gap:10px;border-bottom:1px solid #e9ede9;padding:10px 18px}
+#who{min-width:0;flex:1;justify-content:flex-start;gap:12px}
+#who strong,#self strong,.person strong,.person button:first-of-type{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#self{min-width:0}
+.avatar{flex:none;display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:#d9ece3;color:#10564e;font-weight:650}
+.person{gap:8px;border-bottom:1px solid #edf0ed}
+.person button,.person strong{min-width:0;max-width:100%;font-size:15px}
+.person button:only-of-type,.person strong{flex:1;text-align:left;display:block}
+.person button svg,#inviteBtn svg,#logout svg,#lock svg{width:18px;height:18px}
+#invite input,#msg{flex:1;width:auto;min-width:0}
+#inviteBtn,#lock,#logout,#verify{font-size:14px}
+#verify,#back,#attach,#emoji,#logout,#lock{color:var(--green)}
+#privacy{font-size:12px;padding:12px 4px;gap:5px}
+#privacy svg,time svg{width:14px;height:14px}
+#compose{gap:0;padding:6px;margin:12px max(12px,4%) max(12px,env(safe-area-inset-bottom));box-shadow:0 3px 14px #183e3809}
+#compose button,#back{padding:0;width:44px;height:44px;border-radius:14px}
+#compose input{padding:10px 6px;font-size:16px}
+#send{margin-left:4px}
+#send svg{transform:translateX(-1px)}
+#tray{padding:0 10px max(8px,env(safe-area-inset-bottom))}
+#tray button{padding:4px;font-size:22px;width:44px}
+#feed{min-height:0;overscroll-behavior:contain}
+article{padding:10px 14px;border-bottom-left-radius:5px;line-height:1.4}
+article.mine{border-bottom-left-radius:18px;border-bottom-right-radius:5px}
+article button{white-space:normal;padding:4px;font-size:14px}
+article[aria-busy] button{opacity:.6}
+time{margin-top:3px}time svg{vertical-align:middle;margin-left:4px;color:var(--green)}
+time button{color:#973c2e}
+#pin{display:block;margin:10px 0 0;letter-spacing:.85em;text-indent:.85em;font-size:24px;text-align:center;height:64px;border:1px solid #dae3df}
+#pin[aria-invalid]{outline:2px solid #b63432;background:#fff2ee}
+#pinError{min-height:30px;color:#a03631;padding-top:6px;font-size:14px}
+#logout{padding:8px 0}
+#auth input{font-size:16px}
+#auth #pin{font-size:24px}
+#notice{width:max-content;max-width:90vw}
+@media(max-width:740px){
+ header{padding:max(8px,env(safe-area-inset-top)) 10px 8px;gap:6px}
+ #verify{width:44px;padding:0}#verify span{display:none}
+ #compose{margin-inline:10px}
+ #who{gap:9px}#feed{padding:8px 14px}
+ aside{padding:max(20px,env(safe-area-inset-top)) 18px max(14px,env(safe-area-inset-bottom))}
+ #privacy{font-size:clamp(10px,3vw,12px)}
+ .entry{padding:22px}
+ #invite input{font-size:16px}
+}
+@media(max-height:520px) and (max-width:740px){.hero{display:none}#privacy{display:none}header{padding-block:2px}}
+#thread>header,#privacy,#compose{flex-shrink:0}
+#thread #tray{max-height:25dvh;overflow:auto}
+#home{overflow:hidden}
+#room{grid-template-columns:minmax(0,1fr)}
+#self .avatar,.person .avatar{width:36px;height:36px}
+#compose button{flex:0 0 44px}
+#compose #msg{padding-inline:5px}
+@media(max-width:360px){#compose{margin-inline:6px;padding:4px}#who .avatar{display:none}#inviteBtn span{display:none}}
