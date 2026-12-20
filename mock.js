@@ -3,6 +3,8 @@ import {collections} from './database.js'
 function matches(row,filter){
  return Object.entries(filter).every(([k,v])=>{
   if(k==='$or')return v.some(q=>matches(row,q))
+  if(v?.$ne!==undefined)return row[k]!==v.$ne
+  if(v?.$lte!==undefined)return row[k]<=v.$lte
   if(v?.$in)return v.$in.includes(row[k])
   if(v?.$gt!==undefined)return row[k]>v.$gt
   return row[k]===v
@@ -23,6 +25,7 @@ function collection(){
    return {sort(){data.sort((a,b)=>a.id-b.id);return this},limit(n){data=data.slice(0,n);return this},toArray:()=>data}
   },
   deleteOne(q){const n=rows.length;rows=rows.filter(x=>!matches(x,q));return {deletedCount:n-rows.length}},
+  updateMany(q,op){for(const row of rows)if(matches(row,q))Object.assign(row,op.$set)},
   updateOne(q,op){
    const row=rows.find(x=>matches(x,q))
    if(!row)return {modifiedCount:0}

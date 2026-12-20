@@ -113,6 +113,11 @@ export const server=createServer(async(req,res)=>{
  return json({})
  }
  check(pair.ok)
+ if(path==='/seen'){
+  check(Number.isSafeInteger(data.id)&&data.id>0&&data.id<=pair.sequence)
+  await db.messages.updateMany({k,a:peer._id,id:{$lte:data.id},seen:{$ne:true}},{$set:{seen:true}})
+  return json({})
+ }
  if(path==='/timeline'){
   check(Number.isSafeInteger(data.after)&&data.after>=0)
   return json(await timeline(db,k,u,data.after))

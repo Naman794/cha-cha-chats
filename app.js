@@ -85,6 +85,47 @@ for(const [id,label] of Object.entries({back:'Back to chats',verify:'Verify keys
 }
 $('privacy').prepend(icon('lock'))
 $('attach').onclick=()=>$('file').click()
+let listVersion=0,counts=new Map()
+const compact=n=>n>99?'99+':String(n)
+function atBottom(){
+ const feed=$('feed')
+ return feed.scrollHeight-feed.scrollTop-feed.clientHeight<24
+}
+function visibleChat(){
+ return current&&!document.hidden&&document.hasFocus()&&!$('dialog').open&&!document.body.hidden
+}
+function updateIndicators(){
+ let total=0
+ for(const n of counts.values())total+=n
+ document.title=(total?'('+total+') ':'')+'Cove · Private chat'
+ const here=counts.get(current?.name)||0
+ const other=total-here
+ $('backCount').hidden=!other
+ $('backCount').textContent=compact(other)
+ $('back').setAttribute('aria-label',other?'Back to chats, '+other+' unread':'Back to chats')
+ $('jump').hidden=!here||atBottom()
+ $('jump').textContent=here+' new message'+(here===1?'':'s')+' ↓'
+}
+node('span','',$('back')).id='backCount'
+const jump=button($('thread'),'',()=>{
+ $('feed').scrollTop=$('feed').scrollHeight
+ markSeen()
+})
+jump.id='jump'
+jump.hidden=true
+async function markSeen(){
+ const chat=current
+ if(!visibleChat()||!atBottom()||!chat.incoming||chat.marking||chat.incoming<=chat.seen)return
+ const id=chat.incoming
+ chat.marking=true
+ try{
+  await api('seen',{name:chat.name,id})
+  chat.seen=id
+  await list()
+ }finally{chat.marking=false}
+}
+$('feed').onscroll=()=>{updateIndicators();markSeen()}
+$('dialog').onclose=()=>markSeen()
 const status=await api('status').catch(()=>{node('p','Connection unavailable.',document.querySelector('.panel'));button(document.querySelector('.panel'),'Retry',()=>location.reload());return null})
 $('logout').onclick=async()=>{await api('logout');location.replace('/')}
 if(status?.login)$('welcome').hidden=false
@@ -143,11 +184,22 @@ function avatar(parent,p){
  if(p.pic){const img=node('img','',parent);img.className='avatar';img.src=p.pic}
 }
 async function list(){
+ const version=++listVersion
  const info=await api('list')
- if(info.pub!==await publicKey(keys))throw Error('Device key mismatch')
+ const own=await publicKey(keys)
+ if(version!==listVersion)return
+ if(info.pub!==own)throw Error('Device key mismatch')
  user=info.name
  const cache=JSON.stringify(info)
  if(cache===listing)return
+ const previous=counts
+ counts=new Map(info.contacts.map(p=>[p.name,p.unread||0]))
+ if(listing&&document.hasFocus()&&!document.hidden){
+  const fresh=info.contacts.find(p=>p.unread>(previous.get(p.name)||0)&&p.name!==current?.name)
+  if(fresh)notify('New message from @'+fresh.name)
+ }
+ updateIndicators()
+ info.contacts.sort((a,b)=>Number(!!b.unread)-Number(!!a.unread))
  listing=cache
  $('self').replaceChildren()
  avatar($('self'),info)
@@ -158,7 +210,15 @@ async function list(){
  const row=node('div','',$('people'))
  row.className='person'
  avatar(row,p)
- if(p.ok)button(row,'@'+p.name,()=>openChat(p))
+ if(p.ok){
+  const chatButton=button(row,'',()=>openChat(p))
+  chatButton.className='contact'
+  node('strong','@'+p.name,chatButton)
+  if(p.unread){
+   node('span',compact(p.unread),chatButton).className='count'
+   chatButton.setAttribute('aria-label','@'+p.name+', '+p.unread+' unread')
+  }
+ }
  else{
  node('strong','@'+p.name,row)
  if(p.outgoing)node('small','SENT',row)
@@ -184,13 +244,13 @@ async function start(){
  $('target').value=''
  await list()
  }
- let ticks=0
+ addEventListener('focus',()=>{markSeen();list()})
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden){markSeen();list()}})
  async function poll(){
  try{
  if(Date.now()-last>=300000)return $('lock').click()
  if(last>touch&&Date.now()-touch>30000){await api('touch');touch=Date.now()}
- if(current)await refresh(current)
- if(++ticks%3===0)await list()
+ await Promise.all([list(),current&&refresh(current)])
  }finally{setTimeout(poll,1700)}
  }
  poll()
@@ -214,8 +274,9 @@ async function openChat(p){
  if(!known)await store(key,p.pub)
  const cipher=await channel(keys,p.pub)
  closeChat()
- current={name:p.name,cipher,after:0,queue:Promise.resolve(),pending:0,sent:new Map()}
+ current={name:p.name,cipher,after:0,seen:0,incoming:0,queue:Promise.resolve(),pending:0,sent:new Map()}
  $('home').className='active'
+ updateIndicators()
  $('empty').hidden=true
  $('thread').hidden=false
  $('who').replaceChildren()
@@ -271,11 +332,12 @@ async function refresh(chat){
  URL.revokeObjectURL(el.url||'');el.remove()
  }
  const rows=await api('timeline',{name:chat.name,after:chat.after})
- const feed=$('feed'),bottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<80
+ const feed=$('feed')
  for(const m of rows){
  if(current!==chat)return
  if(m.mine&&chat.pending)await chat.queue
  if(current!==chat)return
+ const bottom=atBottom()
  const firstLocal=feed.querySelector('article:not([data-id])')
  const sent=chat.sent.get(m.id)
  const el=sent||document.createElement('article')
@@ -298,8 +360,11 @@ async function refresh(chat){
  if(m.bytes>256000)button(el,'View file · '+(m.bytes/1048576).toFixed(1)+' MiB',load).prepend(icon('attach'))
  else await load()
  chat.after=m.id
+ if(current!==chat)return
+ if(!m.mine)chat.incoming=m.id
  if(bottom)feed.scrollTop=feed.scrollHeight
  }
+ if(current===chat){updateIndicators();await markSeen()}
  }finally{chat.busy=false}
 }
 $('emoji').onclick=()=>$('tray').hidden=!$('tray').hidden

@@ -115,13 +115,19 @@ export async function create(c,doc){
  try{await c.insertOne(doc);return true}
  catch(e){if(e.code===11000)return false;throw e}
 }
-export async function contacts({users,pairs},u){
+export async function contacts({users,pairs,messages},u){
  const links=await pairs.find({$or:[{a:u},{b:u}]}).toArray()
  const byId=new Map(links.map(p=>[p.a===u?p.b:p.a,p]))
+ const counts=new Map()
+ const keys=links.filter(p=>p.ok).map(p=>p._id)
+ if(keys.length){
+  const unread=await messages.find({k:{$in:keys},a:{$ne:u},seen:{$ne:true},expires:{$gt:new Date()}},{projection:{_id:0,k:1}}).toArray()
+  for(const {k} of unread)counts.set(k,(counts.get(k)||0)+1)
+ }
  const profiles=await users.find({_id:{$in:[...byId.keys()]}},{projection:{name:1,pic:1,pub:1}}).toArray()
  return profiles.map(({_id,name,pic,pub})=>{
   const p=byId.get(_id)
-  return {name,pic,pub,ok:p.ok,outgoing:p.a===u}
+  return {name,pic,pub,ok:p.ok,outgoing:p.a===u,unread:counts.get(p._id)||0}
  })
 }
 // One Render instance. Serialize final writes so polling never skips a late lower id.

@@ -98,3 +98,11 @@ time button{color:#973c2e}
 #compose button{flex:0 0 44px}
 #compose #msg{padding-inline:5px}
 @media(max-width:360px){#compose{margin-inline:6px;padding:4px}#who .avatar{display:none}#inviteBtn span{display:none}}
+#thread,#back{position:relative}
+.person button.contact{display:flex;justify-content:space-between;align-items:center;min-width:0;flex:1}
+.contact strong{font-weight:500}
+.contact:has(.count) strong{font-weight:750;color:var(--green)}
+.count,#backCount{display:inline-grid;place-items:center;background:#116c58;color:#fff;border-radius:20px;font-size:12px;font-weight:700;min-width:23px;height:23px;padding:0 6px;flex:none;line-height:1}
+#backCount{position:absolute;top:-2px;right:-4px;font-size:10px;min-width:19px;height:19px;padding-inline:4px}
+#jump{position:absolute;bottom:calc(92px + env(safe-area-inset-bottom));right:5%;background:var(--green);color:white;border-radius:24px;font-size:13px;box-shadow:0 3px 12px #0002}
+#home:not([hidden])~#notice{top:max(12px,env(safe-area-inset-top));bottom:auto;pointer-events:none}
