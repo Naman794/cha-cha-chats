@@ -1,2 +1,4 @@
 *.db*
 .env
+.env.*
+!.env.render.example
