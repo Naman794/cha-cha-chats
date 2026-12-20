@@ -1,1 +1,1 @@
-{"name":"cove-chat","private":true,"type":"module","engines":{"node":"24.x"},"scripts":{"start":"node server.js","test":"node --test"},"dependencies":{"pg":"8.16.3"}}
+{"name":"cove-chat","private":true,"type":"module","engines":{"node":"24.x"},"scripts":{"start":"node server.js","test":"node --test"},"dependencies":{"mongodb":"6.20.0"}}

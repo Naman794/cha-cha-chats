@@ -7,7 +7,7 @@ services:
     startCommand: npm start
     healthCheckPath: /health
     envVars:
-      - key: DATABASE_URL
+      - key: MONGODB_URI
         sync: false
       - key: SECRET
         generateValue: true

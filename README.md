@@ -4,19 +4,18 @@ Invite-only browser chat. Read ARCHITECTURE.md before deployment. Treat this ver
 
 ## Existing Render Free web service
 
-1. Create a dedicated empty PostgreSQL database at https://console.neon.tech. Choose Connect, enable pooling and copy the connection string. Treat the entire URL as a password.
-2. In Render → service → Environment add DATABASE_URL with the complete URL, without quotes. Remove DATA. Preserve SECRET, GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET. Never publish the values. If configuring a new service manually generate SECRET once with openssl rand -hex 32.
-3. Under Settings use Node, branch main, build command `npm install --omit=dev && npm test`, start command `npm start` and health path `/health`. Save changes and deploy the latest commit. The first startup creates tables. No disk required. Existing SQLite rows are not copied.
-4. Register the exact service HTTPS URL plus /callback in Google Cloud as a Web client redirect URI. For a custom domain set ORIGIN without a trailing slash and register its callback. Changing domains strands browser keys.
-5. Confirm /health returns ok, complete the checks below and verify your account survives a redeploy. Monitor Neon capacity, especially with media. The app buffers uploads in memory. Apply rate and storage limits before public use.
+1. In Atlas create a database user with readWrite on a dedicated database named cha-cha-chats. In Network Access allow your Render service's outbound IP ranges (Render dashboard → service → Connect → Outbound).
+2. Choose Atlas → Connect → Drivers → Node.js. Copy the URI, replace the password placeholder with the URL-encoded database password and use /cha-cha-chats before the query string. A missing database name defaults to cha-cha-chats.
+3. In the existing Render service add MONGODB_URI with the entire URI, without quotes. Preserve SECRET, GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET. Remove DATABASE_URL and DATA. Never commit a filled environment file.
+4. Set build command `npm install --omit=dev && npm test`, start command `npm start` and health check `/health`. Deploy latest main. No disk required. The app creates collections and indexes on startup. Existing SQL records are not imported.
+5. Register the exact service HTTPS URL plus /callback in Google Cloud as a Web client redirect URI. For a custom domain set ORIGIN without a trailing slash and register its callback. Changing domains strands browser keys.
+6. Confirm /health returns ok and complete the checks below. Monitor Atlas storage, especially with media. The app buffers uploads in memory. Apply rate and storage limits before public use.
 
-New services can use render.yaml as a Blueprint. Enter DATABASE_URL and both Google credentials when prompted. Render generates SECRET. Keep this value stable across redeployments.
-
-Age is checked at read time. Physical cleanup runs at startup and once a minute while awake. Render Free can sleep, so expired rows may remain until wake-up. Provider backups can retain data longer.
+New services can use render.yaml as a Blueprint. Enter MONGODB_URI and both Google credentials when prompted. Render generates SECRET. Keep it stable across redeploys.
 
 ## Local
 
-Use Node 24. Run npm install and npm test. Tests default to SQLite and ignore DATABASE_URL. For a PostgreSQL integration test set TEST_DATABASE_URL locally to a dedicated Neon test database using a direct, unpooled connection. Tests use session-local temporary tables. Never configure TEST_DATABASE_URL on Render. For live sign-in add http://localhost:3000/callback in Google and create an ignored .env with GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and SECRET on separate KEY=value lines. Generate SECRET once with openssl rand -hex 32. Launch with node --env-file=.env server.js and open http://localhost:3000.
+Use Node 24. Run npm install and npm test. Tests ignore MONGODB_URI and default to in-memory test doubles. For an Atlas integration run set TEST_MONGODB_URI locally to a dedicated test database. Tests create randomly prefixed collections and drop only those collections afterwards. Never set TEST_MONGODB_URI on Render. For live sign-in add http://localhost:3000/callback in Google and create an ignored .env with MONGODB_URI, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and SECRET on separate KEY=value lines. Generate SECRET once with openssl rand -hex 32. Launch with node --env-file=.env server.js and open http://localhost:3000.
 
 ## Acceptance checks
 
@@ -25,7 +24,7 @@ Use two separate persistent Chrome profiles and two Google accounts. Never use i
 - Create usernames, pictures and PINs. Verify neither Google name nor email appears. Sign out, return and check the PIN.
 - Invite by exact username. Decline, invite again and accept. Compare Verify keys on both devices over a trusted channel.
 - Exchange emoji, GIF, photo, document and short video. Click + to attach, then Send. Open larger files manually. Download and compare the originals. A 16 MiB limit applies before compression and a 128 MiB per sender rolling allowance covers encrypted messages. Lossless gzip may save little on encoded video. Unsupported codecs require downloading.
-- Check manual lock and five-minute inactivity lock. Refresh to confirm history. Verify disappearance after 72 hours. Server reads enforce expiry, cleanup runs every minute. Snapshots, downloaded files and already decrypted client copies can persist.
+- Check manual lock and five-minute inactivity lock. Refresh to confirm history. Verify disappearance after 72 hours. Server reads enforce expiry. Atlas TTL cleanup is asynchronous and continues when the app sleeps. Snapshots, downloaded files and already decrypted client copies can persist.
 - Run npm test for simulated OAuth, pair authorization, encrypted round trip, tampering, expiry and PIN checks. The suite invokes the handler directly without external services.
 
 ## Security limits

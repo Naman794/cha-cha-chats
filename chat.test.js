@@ -1,16 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {postgresSQL} from './database.js'
+import {lifetime} from './database.js'
 import {generate,publicKey,channel} from './crypto.js'
-import {mkdtempSync,rmSync} from 'node:fs'
-import {tmpdir} from 'node:os'
-const dir=mkdtempSync(tmpdir()+'/cove-')
 const origin='http://localhost:3100'
-Object.assign(process.env,{NODE_ENV:'test',ORIGIN:origin,SECRET:'test',GOOGLE_CLIENT_ID:'test',GOOGLE_CLIENT_SECRET:'test',DATA:dir+'/test.db'})
-test('Postgres bind parameters',()=>{
- assert.equal(postgresSQL('select a=? from msgs where k=? and t>?'),'select a=$1 from msgs where k=$2 and t>$3')
-})
-const {server,run,one,close,clean}=await import('./server.js')
+Object.assign(process.env,{NODE_ENV:'test',ORIGIN:origin,SECRET:'test',GOOGLE_CLIENT_ID:'test',GOOGLE_CLIENT_SECRET:'test'})
+const {server,db}=await import('./server.js')
 test('two clients, access controls and retention',async t=>{
  const base=origin
  const original=fetch
@@ -24,7 +18,7 @@ test('two clients, access controls and retention',async t=>{
  }
  return server.listeners('request')[0](req,res)
  }
- t.after(async()=>{global.fetch=original;server.close();await close();rmSync(dir,{recursive:true})})
+ t.after(async()=>{global.fetch=original;server.close();await db.close()})
  async function join(name){
  const keys=await generate()
  const login=await request(base+'/login',{redirect:'manual'})
@@ -56,10 +50,24 @@ test('two clients, access controls and retention',async t=>{
  assert.equal(new TextDecoder().decode(await y.open(buf,row.mine)),'hello')
  new Uint8Array(buf)[12]^=1
  await assert.rejects(y.open(buf,false))
- await run('update msgs set t=1 where id=?',row.id)
+ assert.equal((await b.post('get',{name:'alice',id:{$gt:0}})).status,403)
+ const message=await db.messages.findOne({id:row.id})
+ assert.equal(message.expires.getTime()-message.t,lifetime)
+ const chunk=await db.parts.findOne({_id:message._id+':0'})
+ assert.equal(+chunk.expires,+message.expires)
+ await db.messages.updateOne({_id:message._id},{$set:{expires:new Date(0)}})
  assert.equal((await b.post('get',query)).status,403)
- await clean()
- assert.equal(await one('select id from msgs where id=?',row.id),undefined)
+ assert.deepEqual(await (await b.post('timeline',{name:'alice',after:0})).json(),[])
+ const big=await x.seal(new Uint8Array(16*1024*1024))
+ assert.equal((await a.post('send?name=bob',big)).status,200)
+ const [media]=await (await b.post('timeline',{name:'alice',after:row.id})).json()
+ assert.deepEqual(await (await b.post('get',{name:'alice',id:media.id})).arrayBuffer(),await big.arrayBuffer())
+ const list=await (await a.post('list')).json()
+ assert.deepEqual(Object.keys(list.contacts[0]).sort(),['name','ok','outgoing','pic','pub'])
+ for(const c of [db.messages,db.parts,db.sessions]){
+  const indexes=Array.isArray(c.indexes)?c.indexes:await c.indexes()
+  assert.ok(indexes.some(i=>(i.key||i.keys).expires===1&&(i.options||i).expireAfterSeconds===0))
+ }
  await a.post('lock')
  assert.ok((await (await a.post('list')).json()).locked)
  assert.equal((await a.post('pin',{pin:'0000'})).status,403)
