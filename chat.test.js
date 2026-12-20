@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {lifetime,diagnosis} from './database.js'
+import {lifetime,diagnosis,databaseName} from './database.js'
 import {generate,publicKey,channel} from './crypto.js'
 const origin='http://localhost:3100'
 Object.assign(process.env,{NODE_ENV:'test',ORIGIN:origin,SECRET:'test',GOOGLE_CLIENT_ID:'test',GOOGLE_CLIENT_SECRET:'test'})
@@ -85,4 +85,13 @@ test('Atlas diagnostics classify nested failures without leaking credentials',()
   assert.ok(result.startsWith(label+':'))
   assert.ok(!result.includes('private-value'))
  }
+})
+
+test('Atlas SRV and standard replica set URIs preserve database selection',()=>{
+ assert.equal(databaseName('mongodb+srv://user:p%40ss@example.invalid/?appName=test'),'cha-cha-chats')
+ const base='mongodb://user:p%2Fss@a:27017,b:27017,c:27017'
+ assert.equal(databaseName(base+'/chat?ssl=true&replicaSet=test&authSource=admin'),'chat')
+ assert.equal(databaseName(base+'/?tls=true'),'cha-cha-chats')
+ assert.equal(databaseName(base),'cha-cha-chats')
+ assert.match(diagnosis({code:'ENOTFOUND',message:'querySrv ENOTFOUND'},'connection'),/SRV ENOTFOUND/)
 })

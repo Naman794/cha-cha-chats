@@ -2,6 +2,13 @@ import {randomUUID} from 'node:crypto'
 export const lifetime=72*3600000
 export const chunkSize=8*1024*1024
 
+// MongoClient validates the authority, including comma-separated replica hosts.
+export function databaseName(uri){
+ const authorityAndPath=uri.slice(uri.indexOf('://')+3).split('?')[0]
+ const slash=authorityAndPath.indexOf('/')
+ return slash<0?'cha-cha-chats':decodeURIComponent(authorityAndPath.slice(slash+1))||'cha-cha-chats'
+}
+
 export async function connect(uri,testing=false){
  if(!uri)throw Error('Set MONGODB_URI in the Render service environment')
  const {MongoClient}=await import('mongodb')
@@ -14,7 +21,7 @@ export async function connect(uri,testing=false){
   stage='connection'
   await client.connect()
   stage='database selection'
-  const db=client.db(new URL(uri).pathname.slice(1)||'cha-cha-chats')
+  const db=client.db(databaseName(uri))
   const prefix=testing?'test_'+randomUUID()+'_':'cove_'
   stage='index setup'
   const tables=await collections(name=>db.collection(prefix+name))
@@ -37,7 +44,11 @@ export function diagnosis(error,stage){
   const detail=[e.name,e.code,e.message].join(' ')
   if(e.code===18||/authentication failed|bad auth|auth failed/i.test(detail))return 'AUTH: check database user, encoded password and authSource'
   if(e.code===13||/not authorized/i.test(detail))return 'PERMISSIONS: grant readWrite on the selected database'
-  if(/ENOTFOUND|ENODATA|EAI_AGAIN|querySrv|queryTxt/i.test(detail))return 'DNS: verify Atlas hostname and cluster status'
+  if(/ENOTFOUND|ENODATA|EAI_AGAIN|querySrv|queryTxt/i.test(detail)){
+   const kind=/querySrv/i.test(detail)?'SRV':/queryTxt/i.test(detail)?'TXT':'host'
+   const code=['ENOTFOUND','ENODATA','EAI_AGAIN','ETIMEOUT','ECONNREFUSED'].find(x=>x===e.code)
+   return 'DNS: '+kind+' '+(code||'lookup failed')+' - check the Atlas URI and cluster status'
+  }
   if(/TLS|SSL|CERT_|certificate/i.test(detail))return 'TLS: check certificate and secure connection'
   if(/MongoParseError|ERR_INVALID_URL|URIError|MongoInvalidArgumentError/i.test(detail))return 'URI: copy the driver URI and encode credentials'
   if(e.code===85||e.code===86)return 'INDEX: conflicting index definition'
