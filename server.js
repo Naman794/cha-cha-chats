@@ -57,7 +57,7 @@ export const server=createServer(async(req,res)=>{
  const initial=await session()
  if(!initial)return json({login:true})
  const u=initial.u
- if(path==='/logout'){await sessions.deleteOne({_id:token});return json({})}
+ if(path==='/logout'){set('sid','',0);await sessions.deleteOne({_id:token});return json({})}
  if(path==='/lock'){await sessions.updateOne({_id:token},{$set:{access:0}});return json({})}
  const chunks=[]
  let size=0
@@ -90,6 +90,19 @@ export const server=createServer(async(req,res)=>{
  }finally{busy.delete(u)}
  }
  if(!me||s.access<=Date.now())return json({locked:true})
+ if(path==='/link'||path==='/claim'){
+  check(typeof data.id==='string'&&/^[A-Za-z0-9+/]{43}=$/.test(data.id))
+  const _id='link:'+hash(u+':'+data.id)
+  if(path==='/link'){
+   check(typeof data.box==='string'&&data.box.length<60000&&/^[A-Za-z0-9+/]+=*$/.test(data.box),'Too many chats to link')
+   await sessions.insertOne({_id,u,box:data.box,expires:new Date(Date.now()+300000)})
+   return json({})
+  }
+  const filter={_id,u,expires:{$gt:new Date()}}
+  const item=await sessions.findOne(filter)
+  check(item&&(await sessions.deleteOne(filter)).deletedCount===1,'Invalid or expired device code.')
+  return json({box:item.box})
+ }
  if(path==='/touch')await sessions.updateOne({_id:token},{$set:{access:Date.now()+300000}})
  const name=path==='/send'?url.searchParams.get('name'):data.name
  const peer=typeof name==='string'?await users.findOne({name},{projection:{_id:1}}):null

@@ -127,7 +127,7 @@ export async function contacts({users,pairs,messages},u){
  const profiles=await users.find({_id:{$in:[...byId.keys()]}},{projection:{name:1,pic:1,pub:1}}).toArray()
  return profiles.map(({_id,name,pic,pub})=>{
   const p=byId.get(_id)
-  return {name,pic,pub,ok:p.ok,outgoing:p.a===u,unread:counts.get(p._id)||0}
+  return {name,pic,pub,ok:p.ok,outgoing:p.a===u,latest:p.sequence,unread:counts.get(p._id)||0}
  })
 }
 // One Render instance. Serialize final writes so polling never skips a late lower id.

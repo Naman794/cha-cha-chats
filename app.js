@@ -1,4 +1,4 @@
-import {generate,publicKey,channel} from './crypto.js'
+import {generate,publicKey,channel,pack,restore} from './crypto.js'
 const $=id=>document.getElementById(id)
 let timer,keys,current,user,last=Date.now(),touch=last,listing=''
 function notify(msg){
@@ -21,7 +21,7 @@ function button(parent,text,fn){
  return b
 }
 async function api(path,data={},binary=false){
- const r=await fetch('/'+path,{method:'POST',body:data instanceof Blob?data:JSON.stringify(data)})
+ const r=await fetch('/'+path,{method:'POST',credentials:'same-origin',body:data instanceof Blob?data:JSON.stringify(data)})
  if(!r.ok)throw Error(await r.text())
  if(binary&&r.headers.get('content-type')==='application/octet-stream')return r.arrayBuffer()
  const result=await r.json()
@@ -39,7 +39,7 @@ const storage=new Promise((resolve,reject)=>{
 })
 async function store(id,value){
  const tx=(await storage).transaction('keys','readwrite'),os=tx.objectStore('keys')
- const req=value?os.add(value,id):os.get(id)
+ const req=value?(value.linked?os.put(value,id):os.add(value,id)):os.get(id)
  return new Promise((resolve,reject)=>{
  tx.oncomplete=()=>resolve(req.result)
  tx.onabort=()=>reject(Error('Storage conflict. Reload this tab.'))
@@ -92,7 +92,7 @@ function atBottom(){
  return feed.scrollHeight-feed.scrollTop-feed.clientHeight<24
 }
 function visibleChat(){
- return current&&!document.hidden&&document.hasFocus()&&!$('dialog').open&&!document.body.hidden
+ return current&&!document.hidden&&document.hasFocus()&&!$('dialog').open&&!$('pairing').open&&!document.body.hidden
 }
 function updateIndicators(){
  let total=0
@@ -126,6 +126,74 @@ async function markSeen(){
 }
 $('feed').onscroll=()=>{updateIndicators();markSeen()}
 $('dialog').onclose=()=>markSeen()
+const max=16*1024*1024
+let accepted=[],pairTimer
+const histories=new Map(),packets=new Map()
+function packet(name,m){
+ const key=name+':'+m.id
+ if(packets.has(key))return packets.get(key).request
+ const request=api('get',{name,id:m.id},true)
+ if(m.bytes<=32768){
+  if(packets.size>=256)packets.delete(packets.keys().next().value)
+  packets.set(key,{request,until:m.t+259200000})
+  request.catch(()=>packets.delete(key))
+ }
+ return request
+}
+function sync(name){
+ let h=histories.get(name)
+ if(!h){h={rows:[],after:0};histories.set(name,h)}
+ if(h.loading)return h.loading
+ h.loading=(async()=>{
+  const page=await api('timeline',{name,after:h.after})
+  h.rows.push(...page)
+  if(page.length)h.after=page.at(-1).id
+  return h
+ })().finally(()=>h.loading=null)
+ return h.loading
+}
+let warming=false
+async function warm(){
+ if(warming)return
+ warming=true
+ try{
+  const now=Date.now()
+  for(const [key,item] of packets)if(item.until<=now)packets.delete(key)
+  const queue=[]
+  for(const p of accepted){
+   const h=histories.get(p.name)
+   if(h)h.rows=h.rows.filter(m=>m.t+259200000>now)
+   if(current?.name!==p.name&&(!h||h.after<p.latest))queue.push(p.name)
+  }
+  async function worker(){
+   while(queue.length){
+    const name=queue.shift()
+    const h=await sync(name)
+    for(const m of h.rows.slice(-12)){
+     if(m.bytes<=32768&&!packets.has(name+':'+m.id))await packet(name,m).catch(()=>{})
+    }
+   }
+  }
+  await Promise.allSettled([worker(),worker(),worker()])
+ }finally{warming=false}
+}
+$('linkDevice').onclick=async()=>{
+ if(keys.linked){location.reload();return}
+ const peers=[]
+ for(const p of accepted){
+  const known=await store(status.u+':'+p.name)
+  if(known&&known!==p.pub)throw Error('Contact key changed. Linking blocked.')
+  peers.push(p.pub)
+ }
+ if(!peers.length)return notify('Accept a chat first.')
+ const {code,id,box}=await pack(keys,peers)
+ await api('link',{id,box})
+ $('pairCode').textContent=code.match(/.{4}/g).join('-')
+ $('pairing').showModal()
+ clearTimeout(pairTimer)
+ pairTimer=setTimeout(()=>$('pairing').close(),300000)
+}
+$('pairing').onclose=()=>$('pairCode').textContent=''
 const status=await api('status').catch(()=>{node('p','Connection unavailable.',document.querySelector('.panel'));button(document.querySelector('.panel'),'Retry',()=>location.reload());return null})
 $('logout').onclick=async()=>{await api('logout');location.replace('/')}
 if(status?.login)$('welcome').hidden=false
@@ -143,7 +211,7 @@ else if(status){
  async function unlock(){
   if(checking||pin.value.length!==4)return
   if(!form.reportValidity()){pin.value='';return}
-  if(!keys)return notify('Use your original browser profile.')
+  if(!keys&&!$('deviceCode').value)return notify('Enter your device code first.')
   checking=true
   pin.readOnly=true
   pin.setAttribute('aria-busy','true')
@@ -151,6 +219,13 @@ else if(status){
    const data={pin:pin.value}
    if(status.setup)Object.assign(data,{name:$('handle').value,pub:await publicKey(keys),pic:await portrait($('photo').files[0])})
    await api('pin',data)
+   if(!keys||$('deviceCode').value){
+    const profile=await api('list')
+    const linked=await restore($('deviceCode').value,id=>api('claim',{id}),profile.pub)
+    await store(status.u,linked)
+    keys=linked
+    $('deviceCode').value=''
+   }
    pin.value=''
    await start()
   }catch(e){
@@ -173,9 +248,13 @@ else if(status){
   unlock()
  }
  form.onsubmit=e=>{e.preventDefault();unlock()}
- if(!keys||status.locked||status.setup){
+ if(!keys||keys.linked||status.locked||status.setup){
   form.hidden=false
-  if(!keys){pin.disabled=true;$('pinError').textContent='Open Cove in the original browser. Your device key is missing.'}
+  if(!keys||keys.linked){
+   $('linkLabel').hidden=false
+   if(keys)$('linkLabel').querySelector('small').textContent='Leave blank unless adding new chats.'
+   else $('deviceCode').focus()
+  }
   else if(!status.setup)pin.focus()
  }else await start()
 }
@@ -190,6 +269,9 @@ async function list(){
  if(version!==listVersion)return
  if(info.pub!==own)throw Error('Device key mismatch')
  user=info.name
+ accepted=info.contacts.filter(p=>p.ok)
+ warm()
+ $('linkDevice').textContent=keys.linked?'Update linked chats':'Link device'
  const cache=JSON.stringify(info)
  if(cache===listing)return
  const previous=counts
@@ -285,7 +367,6 @@ async function openChat(p){
  $('verify').onclick=()=>{$('code').textContent=cipher.fingerprint;$('dialog').showModal()}
  await refresh(current)
 }
-const max=16*1024*1024
 async function unpack(bytes){
  const reader=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')).getReader()
  const chunks=[]
@@ -299,7 +380,7 @@ async function unpack(bytes){
  return new Blob(chunks)
 }
 async function display(chat,m,el){
- const buf=await api('get',{name:chat.name,id:m.id},true)
+ const buf=await packet(chat.name,m)
  const bytes=new Uint8Array(await chat.cipher.open(buf,m.mine))
  const split=bytes.indexOf(10)
  if(split<0||split>32768)throw Error('Invalid message')
@@ -331,7 +412,9 @@ async function refresh(chat){
  for(const el of [...$('feed').children])if(+el.dataset.until<=Date.now()){
  URL.revokeObjectURL(el.url||'');el.remove()
  }
- const rows=await api('timeline',{name:chat.name,after:chat.after})
+ const cached=histories.get(chat.name)
+ const h=cached?.after>chat.after?cached:await sync(chat.name)
+ const rows=h.rows.filter(m=>m.id>chat.after&&m.t+259200000>Date.now())
  const feed=$('feed')
  for(const m of rows){
  if(current!==chat)return

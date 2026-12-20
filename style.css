@@ -106,3 +106,4 @@ time button{color:#973c2e}
 #backCount{position:absolute;top:-2px;right:-4px;font-size:10px;min-width:19px;height:19px;padding-inline:4px}
 #jump{position:absolute;bottom:calc(92px + env(safe-area-inset-bottom));right:5%;background:var(--green);color:white;border-radius:24px;font-size:13px;box-shadow:0 3px 12px #0002}
 #home:not([hidden])~#notice{top:max(12px,env(safe-area-inset-top));bottom:auto;pointer-events:none}
+#pairCode{display:block;overflow-wrap:anywhere;user-select:all;font-size:18px} #linkLabel small{display:block;letter-spacing:normal;margin:8px 0} #linkDevice{color:#125950;align-self:flex-start}

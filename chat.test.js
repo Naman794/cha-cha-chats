@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {lifetime,diagnosis,databaseName,atlasUri} from './database.js'
-import {generate,publicKey,channel} from './crypto.js'
+import {generate,publicKey,channel,pack,restore} from './crypto.js'
 const origin='http://localhost:3100'
 Object.assign(process.env,{NODE_ENV:'test',ORIGIN:origin,SECRET:'test',GOOGLE_CLIENT_ID:'test',GOOGLE_CLIENT_SECRET:'test'})
 const {server,db}=await import('./server.js')
@@ -36,6 +36,14 @@ test('two clients, access controls and retention',async t=>{
  const x=await channel(a.keys,b.pub),y=await channel(b.keys,a.pub)
  assert.equal(x.fingerprint,y.fingerprint)
  const packet=await x.seal(new TextEncoder().encode('hello'))
+ const {code,id,box}=await pack(b.keys,[a.pub])
+ assert.equal((await b.post('link',{id,box})).status,200)
+ assert.equal((await c.post('claim',{id})).status,403)
+ const linked=await restore(code,async id=>(await b.post('claim',{id})).json(),b.pub)
+ assert.equal((await b.post('claim',{id})).status,403)
+ const companion=await channel(linked,a.pub)
+ assert.equal(new TextDecoder().decode(await companion.open(await packet.arrayBuffer(),false)),'hello')
+ await assert.rejects(channel(linked,c.pub))
  const send=()=>a.post('send?name=bob',packet)
  assert.equal((await send()).status,403)
  assert.equal((await a.post('invite',{name:'bob'})).status,200)
@@ -72,7 +80,7 @@ test('two clients, access controls and retention',async t=>{
  const [media]=await (await b.post('timeline',{name:'alice',after:row.id})).json()
  assert.deepEqual(await (await b.post('get',{name:'alice',id:media.id})).arrayBuffer(),await big.arrayBuffer())
  const list=await (await a.post('list')).json()
- assert.deepEqual(Object.keys(list.contacts[0]).sort(),['name','ok','outgoing','pic','pub','unread'])
+ assert.deepEqual(Object.keys(list.contacts[0]).sort(),['latest','name','ok','outgoing','pic','pub','unread'])
  assert.equal((await send()).status,200)
  assert.equal(await unread(b),2)
  await a.post('seen',{name:'bob',id:media.id})

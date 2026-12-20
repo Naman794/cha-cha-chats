@@ -33,6 +33,6 @@ Use two separate persistent Chrome profiles and two Google accounts. Never use i
 
 ## Security limits
 
-Use a trusted device. One browser profile per account, no reset, backup or migration. Losing IndexedDB access permanently loses the chat key. The PIN gates server access and does not encrypt the private key. Profile pictures are public to contacts and invite recipients. Files can be unsafe. Only open trusted attachments.
+Use a trusted device. Choose Link device in the original unlocked browser. Sign in with the same Google account elsewhere and enter the five-minute device code before your PIN. Repeat via Update linked chats for new contacts. Keep the original browser for new connections. Clearing its site data permanently loses the original key. Only link trusted devices. Signing out clears the session but leaves local keys. There is no remote device revocation. The PIN gates server access and does not encrypt the private key. Profile pictures are public to contacts and invite recipients. Files can be unsafe. Only open trusted attachments.
 
 The browser uses Web Crypto with static ECDH and directional authenticated encryption. No forward secrecy or replay protection. A malicious server could change delivered JavaScript. No independent security audit. Do not use for high-risk communications.
