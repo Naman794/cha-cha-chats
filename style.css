@@ -147,3 +147,8 @@ dialog::backdrop{background:#081b2866}
 #tray .gifs button{width:100%;padding:0;overflow:hidden}
 .gifs img{width:100%;display:block}
 @media(max-width:380px){#compose button{flex-basis:38px;width:38px}#compose #msg{padding-inline:2px}}
+
+#settings{display:flex;flex-wrap:wrap;gap:3px;margin:8px 0}#settings button{font-size:12px;min-height:36px;padding:5px 8px;color:var(--green)}
+.settingRow{display:flex;align-items:flex-start;flex-direction:column;gap:4px;border-bottom:1px solid var(--line);padding:10px 0}.settingRow small{letter-spacing:0;color:var(--muted)}.settingRow button{color:var(--green);padding:5px 8px;min-height:36px}
+#deviceManager,#blockedManager,#contactOptions{max-height:85dvh;overflow:auto}#contactOptions>button{display:block;width:100%;margin:4px 0}#blockContact{color:#d66b82}#contactMenu{font-size:24px;padding:0 10px;color:var(--green)}#typingStatus{font-size:12px;color:var(--muted);margin:0 5%;flex:none}.receipt{color:var(--muted);font-weight:700;margin-left:3px}.receipt[data-state=Read]{color:var(--green)}article audio{max-width:100%;display:block;margin:6px 0}#voice{font-size:18px;color:var(--green)}
+@media(max-width:380px){#compose button{flex-basis:33px;width:33px}#contactMenu{padding:0 5px}#verify{width:36px}}

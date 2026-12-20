@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {randomBytes} from 'node:crypto'
+import {validEndpoint,vapid,push} from './push.js'
 import {lifetime,diagnosis,databaseName,atlasUri} from './database.js'
 import {generate,publicKey,channel,pack,restore} from './crypto.js'
 const origin='http://localhost:3100'
@@ -19,7 +21,7 @@ test('two clients, access controls and retention',async t=>{
  return server.listeners('request')[0](req,res)
  }
  t.after(async()=>{global.fetch=original;server.close();await db.close()})
- async function join(name){
+ async function join(name,device=randomBytes(32).toString('hex'),existing=false){
  const keys=await generate()
  const login=await request(base+'/login',{redirect:'manual'})
  const cookie=login.headers.get('set-cookie').split(';')[0]
@@ -29,9 +31,12 @@ test('two clients, access controls and retention',async t=>{
  const sid=cb.headers.get('set-cookie').split(';')[0]
  const post=(route,body={})=>request(base+'/'+route,{method:'POST',headers:{origin,cookie:sid},body:body instanceof Blob?body:JSON.stringify(body)})
  const pub=await publicKey(keys)
- assert.equal((await post('pin',{name,pub,pic:'',pin:'0345'})).status,200)
- return {post,pub,keys}
+ const response=await post('pin',{name,pub,pic:'',pin:'0345',device,label:'QA browser'})
+ assert.equal(response.status,200)
+ assert.equal((await response.json()).pending,existing)
+ return {post,pub,keys,device}
  }
+ for(const [path,type] of [['manifest.webmanifest','application/manifest+json'],['sw.js','text/javascript'],['icon-192.png','image/png'],['icon-512.png','image/png']]){const r=await request(base+'/'+path);assert.equal(r.status,200);assert.equal(r.headers.get('content-type'),type);if(path==='manifest.webmanifest')assert.equal((await r.json()).display,'standalone')}
  const a=await join('alice'),b=await join('bob'),c=await join('eve')
  const x=await channel(a.keys,b.pub),y=await channel(b.keys,a.pub)
  assert.equal(x.fingerprint,y.fingerprint)
@@ -58,6 +63,15 @@ test('two clients, access controls and retention',async t=>{
  const unread=async client=>(await (await client.post('list')).json()).contacts[0].unread
  assert.equal(await unread(a),0)
  assert.equal(await unread(b),1)
+ await b.post('typing',{name:'alice',active:true})
+ assert.equal((await (await a.post('list')).json()).contacts[0].typing,true)
+ await b.post('typing',{name:'alice',active:false})
+ assert.equal((await (await a.post('list')).json()).contacts[0].typing,false)
+ await b.post('delivered',{name:'alice',id:row.id})
+ assert.equal((await (await a.post('list')).json()).contacts[0].delivered,row.id)
+ assert.equal((await (await a.post('list')).json()).contacts[0].read,0)
+ await b.post('seen',{name:'alice',id:row.id})
+ assert.equal((await (await a.post('list')).json()).contacts[0].read,row.id)
  const query={name:'alice',id:row.id}
  assert.equal((await c.post('seen',query)).status,403)
  assert.equal((await b.post('seen',{name:'alice',id:999})).status,403)
@@ -80,7 +94,7 @@ test('two clients, access controls and retention',async t=>{
  const [media]=await (await b.post('timeline',{name:'alice',after:row.id})).json()
  assert.deepEqual(await (await b.post('get',{name:'alice',id:media.id})).arrayBuffer(),await big.arrayBuffer())
  const list=await (await a.post('list')).json()
- assert.deepEqual(Object.keys(list.contacts[0]).sort(),['latest','name','ok','outgoing','pic','pub','unread'])
+ assert.deepEqual(Object.keys(list.contacts[0]).sort(),['delivered','latest','name','ok','outgoing','pic','pub','read','start','typing','unread'])
  assert.equal((await send()).status,200)
  assert.equal(await unread(b),2)
  await a.post('seen',{name:'bob',id:media.id})
@@ -93,12 +107,41 @@ test('two clients, access controls and retention',async t=>{
   const indexes=Array.isArray(c.indexes)?c.indexes:await c.indexes()
   assert.ok(indexes.some(i=>(i.key||i.keys).expires===1&&(i.options||i).expireAfterSeconds===0))
  }
+ // A new browser must claim a code before accessing contacts.
+ const b2=await join('bob',undefined,true)
+ assert.deepEqual((await (await b2.post('list')).json()).contacts,[])
+ assert.ok((await (await b2.post('devices')).json()).locked)
+ const transfer=await pack(b.keys,[a.pub])
+ assert.equal((await b.post('link',{id:transfer.id,box:transfer.box})).status,200)
+ await restore(transfer.code,async id=>(await b2.post('claim',{id})).json(),b.pub)
+ const devices=(await (await b.post('devices')).json()).devices
+ assert.equal(devices.length,2)
+ const other=devices.find(d=>!d.current)
+ assert.equal((await a.post('revoke',{id:other.id})).status,403)
+ assert.equal((await b.post('revoke',{id:other.id})).status,200)
+ assert.ok((await (await b2.post('list')).json()).locked)
+ assert.equal((await b2.post('pin',{pin:'0345',device:b2.device})).status,403)
+ assert.equal((await b.post('push-subscribe',{endpoint:'https://evil.example/push'})).status,403)
+ assert.equal((await b.post('push-subscribe',{endpoint:'https://fcm.googleapis.com/fcm/send/test'})).status,200)
+ assert.equal((await (await b.post('devices')).json()).devices[0].push,true)
+ assert.equal((await b.post('block',{name:'alice'})).status,200)
+ assert.equal((await send()).status,403)
+ assert.deepEqual((await (await b.post('blocked')).json()).names,['alice'])
+ assert.equal((await a.post('invite',{name:'bob'})).status,403)
+ assert.equal((await b.post('unblock',{name:'alice'})).status,200)
+ assert.equal((await a.post('invite',{name:'bob'})).status,200)
+ assert.equal((await b.post('accept',{name:'alice'})).status,200)
+ assert.deepEqual(await (await b.post('timeline',{name:'alice',after:0})).json(),[])
+ assert.equal((await b.post('get',{name:'alice',id:media.id})).status,403)
+ assert.equal((await send()).status,200)
+ assert.equal((await a.post('remove',{name:'bob'})).status,200)
+ assert.equal((await send()).status,403)
  await a.post('lock')
  assert.ok((await (await a.post('list')).json()).locked)
- assert.equal((await a.post('pin',{pin:'0000'})).status,403)
+ assert.equal((await a.post('pin',{pin:'0000',device:a.device})).status,403)
  assert.ok((await (await a.post('list')).json()).locked)
  await b.post('lock')
- assert.equal((await b.post('pin',{pin:'0345'})).status,200)
+ assert.equal((await b.post('pin',{pin:'0345',device:b.device})).status,200)
  assert.equal((await (await b.post('list')).json()).name,'bob')
 })
 
@@ -154,3 +197,8 @@ test('Atlas export, quoted URI, copied filenames and isolated credentials',()=>{
  assert.equal(new URL(atlasUri(null,reader('none',''),{MONGODB_USERNAME:'demo',MONGODB_PASSWORD:'example'})).username,'demo')
  assert.throws(()=>atlasUri('stale',reader('atlas-credentials.env','OTHER=private')),/Atlas secret file needs/)
 })
+
+
+ test('privacy-preserving push and VAPID signing',async()=>{
+ const v=vapid('qa-secret','https://example.com');assert.equal(v.publicKey,vapid('qa-secret','https://example.com').publicKey);assert.ok(validEndpoint('https://fcm.googleapis.com/fcm/send/test'));assert.ok(!validEndpoint('https://fcm.googleapis.com.evil.example/test'));assert.ok(!validEndpoint('https://127.0.0.1/test'));assert.equal(await push('https://fcm.googleapis.com/fcm/send/test',v,{request:async(url,opt)=>{assert.equal(opt.redirect,'error');assert.ok(opt.headers.Authorization.startsWith('vapid t='));assert.equal(opt.body,undefined);return {status:410}}}),false)
+ })
