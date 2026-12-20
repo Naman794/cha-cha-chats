@@ -3,3 +3,4 @@
 .env.*
 !.env.render.example
 node_modules/
+mongo-password

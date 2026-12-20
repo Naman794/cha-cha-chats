@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs'
 import {randomUUID} from 'node:crypto'
 export const lifetime=72*3600000
 export const chunkSize=8*1024*1024
@@ -9,8 +10,24 @@ export function databaseName(uri){
  return slash<0?'cha-cha-chats':decodeURIComponent(authorityAndPath.slice(slash+1))||'cha-cha-chats'
 }
 
+// A mounted password takes priority over any stale URI in the Render dashboard.
+export function atlasUri(fallback,read=readFileSync){
+ let password
+ try{password=read('/etc/secrets/mongo-password','utf8').replace(/\r?\n$/,'')}
+ catch(e){
+  if(e.code!=='ENOENT')throw Error('Cannot read Render secret file mongo-password')
+  return fallback?.trim().replace(/^MONGODB_URI\s*=\s*/,'').replace(/^(['"])(.*)\1$/,'$2')
+ }
+ if(!password||/[\r\n]/.test(password)||/^mongodb(\+srv)?:\/\//.test(password))
+  throw Error('mongo-password must contain only the database password on one line')
+ const host='chachats.dpp0jj8.mongodb.net'
+ const user='n26617837_db_user'
+ return 'mongodb+srv://'+user+':'+encodeURIComponent(password)+'@'+host+'/cha-cha-chats?authSource=admin'
+}
+
 export async function connect(uri,testing=false){
- if(!uri)throw Error('Set MONGODB_URI in the Render service environment')
+ if(!testing)uri=atlasUri(uri)
+ if(!uri)throw Error('Add the mongo-password Render secret file or set MONGODB_URI')
  const {MongoClient}=await import('mongodb')
  let client,stage='URI'
  try{

@@ -4,6 +4,8 @@ Invite-only browser chat. Read ARCHITECTURE.md before deployment. Treat this ver
 
 ## Existing Render Free web service
 
+For this deployment, use Render → Environment → Secret Files → Add Secret File. Name it mongo-password and paste only the new raw Atlas database password. The server constructs the URI using the configured Atlas host and username in database.js. This file takes priority over MONGODB_URI. Remove stale URI values. For a different cluster, omit the file and follow the URI steps below.
+
 1. In Atlas create a database user with readWrite on a dedicated database named cha-cha-chats. In Network Access allow your Render service's outbound IP ranges (Render dashboard → service → Connect → Outbound).
 2. Choose Atlas → Connect → Drivers → Node.js. Copy the URI, replace the password placeholder with the URL-encoded database password and use /cha-cha-chats before the query string. A missing database name defaults to cha-cha-chats.
 3. In the existing Render service add MONGODB_URI with the entire URI, without quotes. Preserve SECRET, GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET. Remove DATABASE_URL and DATA. Never commit a filled environment file.

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {lifetime,diagnosis,databaseName} from './database.js'
+import {lifetime,diagnosis,databaseName,atlasUri} from './database.js'
 import {generate,publicKey,channel} from './crypto.js'
 const origin='http://localhost:3100'
 Object.assign(process.env,{NODE_ENV:'test',ORIGIN:origin,SECRET:'test',GOOGLE_CLIENT_ID:'test',GOOGLE_CLIENT_SECRET:'test'})
@@ -94,4 +94,17 @@ test('Atlas SRV and standard replica set URIs preserve database selection',()=>{
  assert.equal(databaseName(base+'/?tls=true'),'cha-cha-chats')
  assert.equal(databaseName(base),'cha-cha-chats')
  assert.match(diagnosis({code:'ENOTFOUND',message:'querySrv ENOTFOUND'},'connection'),/SRV ENOTFOUND/)
+})
+
+test('Render password file overrides stale URI and encodes reserved characters',()=>{
+ const url=new URL(atlasUri('bad',path=>{
+  assert.equal(path,'/etc/secrets/mongo-password')
+  return 'example@:/?#%+!\r\n'
+ }))
+ assert.equal(decodeURIComponent(url.password),'example@:/?#%+!')
+ assert.equal(url.pathname,'/cha-cha-chats')
+ assert.equal(url.searchParams.get('authSource'),'admin')
+ const missing=()=>{throw Object.assign(Error(),{code:'ENOENT'})}
+ assert.equal(atlasUri('MONGODB_URI="mongodb://example.invalid/"',missing),'mongodb://example.invalid/')
+ assert.throws(()=>atlasUri('bad',()=>''),/mongo-password/)
 })
